@@ -1,7 +1,32 @@
 use xcss_analysis::{AnalysisHost, ValueType};
-use xcss_source::FileId;
+use xcss_source::{FileId, TextRange};
 fn id(s: &str) -> FileId {
     FileId(s.into())
+}
+
+#[test]
+fn visible_names_include_other_uses_but_exclude_the_reference_being_edited() {
+    let mut host = AnalysisHost::new();
+    let source =
+        "@vars { --scoped = 1px; } .a { width: --external; height: --external; color: --partial; }";
+    host.set_file(id("a.xcss"), 1, source).unwrap();
+    host.set_file(
+        id("theme.global.xcss"),
+        1,
+        ":root { --brand: red; } @vars { --private = 1px; }",
+    )
+    .unwrap();
+    let snapshot = host.snapshot();
+    let start = source.find("--partial").unwrap();
+    assert_eq!(
+        snapshot.visible_variables(&id("a.xcss"), TextRange::new(start, start + 9)),
+        ["--brand", "--external", "--scoped"]
+    );
+    let start = source.find("--external").unwrap();
+    assert_eq!(
+        snapshot.visible_variables(&id("a.xcss"), TextRange::new(start, start + 10)),
+        ["--brand", "--external", "--partial", "--scoped"]
+    );
 }
 #[test]
 fn exports_every_non_global_variable_and_infers_consuming_types() {

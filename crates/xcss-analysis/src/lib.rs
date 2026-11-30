@@ -42,6 +42,7 @@ struct Database {
     imports: Vec<ImportBinding>,
     constants: BTreeMap<SymbolId, Value>,
     interfaces: BTreeMap<FileId, ModuleInterface>,
+    global_variables: BTreeSet<String>,
     resolutions: BTreeMap<(FileId, String), Option<FileId>>,
 }
 #[derive(Clone)]

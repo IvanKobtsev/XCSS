@@ -201,9 +201,37 @@ can have multiple definitions.
 
 `completion(uri, position)` returns `{ label, kind, range, newText }` entries
 for supported stylesheet and TypeScript contexts. Apply each edit to its
-original UTF-16 range. The kinds are `class`, `variantGroup`, and
-`variantMember`. Dot access offers valid TypeScript identifiers, and bracket
+original UTF-16 range. The kinds are `class`, `variantGroup`, `variantMember`,
+`function`, `util`, `injection`, and `variable`. Dot access offers valid TypeScript identifiers, and bracket
 access also offers names that need quoting.
+
+### Variable completion (additive, API v9)
+
+Stylesheet completion offers `variable` items after `--` in supported value
+expressions and in the first argument of `var()`, including empty and unfinished
+calls. Candidates include the current module's `@vars` declarations, ordinary
+custom-property declarations, existing undeclared references (including externally
+injected variables), and recognized `:root` globals from supplied `*.global.xcss`
+files. A partial reference occurring only at the completion site is excluded.
+Names are deduplicated and sorted; neither the typed prefix nor inferred types
+filter the list, leaving matching and ranking to the host.
+
+Labels use authored names such as `--border-color`, without generated suffixes.
+`newText` contains a CSS-escaped variable name, without a `var()` wrapper. The edit
+replaces the whole name or inserts at an empty `var()` argument, preserving
+surrounding punctuation and fallbacks. Empty general value positions, declaration
+names, selectors, comments, strings, raw content, URLs, and type annotations do
+not offer variables. A fallback expression requires its own `--` trigger.
+
+Configured TypeScript projects also complete resolved `cssVars` dictionary
+accesses, including import aliases. Here labels and insertions use exported keys
+such as `borderColor`, with the same dot/bracket quoting rules as class completion.
+Project-wide globals remain excluded from these module exports. Variable
+navigation and tokens retain their existing behavior.
+
+Hosts must request completion at these contexts and handle the new `variable`
+kind. The request and result shapes and API version are unchanged. Updates use
+the existing revisioned inputs; the service does not discover files itself.
 
 Hosts with multiple TypeScript configurations can call `symbolsAt(uri, position)`
 to get the export keys and pass them to `referencesForSymbols(keys, includeDeclaration)`

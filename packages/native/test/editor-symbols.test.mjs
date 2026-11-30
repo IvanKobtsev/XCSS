@@ -2,6 +2,31 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { LanguageService, languageServiceCapabilities } from '../index.js'
 
+test('variable completions carry authored CSS names and exported TypeScript keys', () => {
+  const service = new LanguageService()
+  const css = '@vars { --gap = 1px; } .a { /* 😀 */ color: var(--pre, red); width: --external; }'
+  service.setFile('a.xcss', 1, css)
+  service.setFile('theme.global.xcss', 1, ':root { --brand-color: red; }')
+  const character = css.indexOf('--pre')
+  const items = service.completion('a.xcss', { line: 0, character: character + 3 })
+  assert.deepEqual(items.map(item => item.label), ['--brand-color', '--external', '--gap'])
+  assert.deepEqual(items[0], {
+    label: '--brand-color', kind: 'variable', newText: '--brand-color',
+    range: { start: { line: 0, character }, end: { line: 0, character: character + 5 } },
+  })
+  const ts = 'import { cssVars as vars } from "./a.xcss"; /* 😀 */ vars[""];'
+  service.setTypescriptProject('tsconfig.json')
+  service.setTypescriptFile('tsconfig.json', 1, '{"files":["app.ts"]}')
+  service.setTypescriptFile('app.ts', 1, ts)
+  const position = { line: 0, character: ts.indexOf('["') + 2 }
+  const gap = service.completion('app.ts', position).find(item => item.label === 'gap')
+  assert.deepEqual(gap, {
+    label: 'gap', kind: 'variable', newText: 'gap',
+    range: { start: position, end: position },
+  })
+  assert.ok(!service.completion('app.ts', position).some(item => item.label === 'brandColor'))
+})
+
 test('definition details and TypeScript token kinds use the same source ranges', () => {
   const service = new LanguageService()
   const uri = 'app.ts'

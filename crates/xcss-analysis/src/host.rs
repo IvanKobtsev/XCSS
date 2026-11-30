@@ -271,6 +271,28 @@ impl AnalysisSnapshot {
             })
             .collect()
     }
+    /// Authored CSS variable names visible in this module. Ignore a reference
+    /// being edited unless the name is also declared or used elsewhere.
+    pub fn visible_variables(&self, file: &FileId, editing: TextRange) -> Vec<String> {
+        let mut names = self.0.global_variables.clone();
+        if let Some(interface) = self.module_interface(file) {
+            for variable in interface.variables.values() {
+                if !variable.declared
+                    && !variable
+                        .uses
+                        .iter()
+                        .any(|location| location.range != editing)
+                {
+                    continue;
+                }
+                if let Some(parse) = self.syntax(file) {
+                    names.insert(decode_identifier(parse.slice(variable.location.range)));
+                }
+            }
+        }
+        names.into_iter().filter(|name| name.len() > 2).collect()
+    }
+
     /// Callable names using the same precedence as call resolution.
     pub fn visible_callables(&self, file: &FileId) -> Vec<(String, SymbolId)> {
         let mut names = BTreeMap::new();

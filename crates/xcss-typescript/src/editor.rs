@@ -63,6 +63,7 @@ struct Site {
 
 enum Scope {
     Classes(FileId),
+    Variables(FileId),
     Groups(FileId),
     Members(BTreeSet<(FileId, String)>),
 }
@@ -135,8 +136,16 @@ impl Scope {
         }
     }
 
-    fn candidates(&self, snapshot: &AnalysisSnapshot) -> BTreeSet<Symbol> {
-        match self {
+    fn candidates(&self, snapshot: &AnalysisSnapshot) -> BTreeMap<String, &'static str> {
+        if let Self::Variables(file) = self {
+            return snapshot
+                .module_interface(file)
+                .into_iter()
+                .flat_map(|interface| interface.variables.keys())
+                .map(|name| (name.clone(), "variable"))
+                .collect();
+        }
+        let symbols: BTreeSet<Symbol> = match self {
             Self::Classes(file) => snapshot
                 .module_interface(file)
                 .into_iter()
@@ -165,7 +174,12 @@ impl Scope {
                         .map(|name| Symbol::Member(file.clone(), group.clone(), name.clone()))
                 })
                 .collect(),
-        }
+            Self::Variables(_) => unreachable!(),
+        };
+        symbols
+            .into_iter()
+            .map(|symbol| (symbol.label().to_owned(), symbol.kind()))
+            .collect()
     }
 }
 
@@ -206,10 +220,9 @@ impl EditorIndex {
             .scope
             .candidates(snapshot)
             .into_iter()
-            .filter_map(|symbol| {
-                let label = symbol.label();
-                let new_text = site.insertion.text(label)?;
-                Some((label.to_owned(), (symbol.kind(), new_text)))
+            .filter_map(|(label, kind)| {
+                let new_text = site.insertion.text(&label)?;
+                Some((label, (kind, new_text)))
             })
             .collect();
         candidates
@@ -389,6 +402,26 @@ impl Collector<'_> {
             dictionary_module(self.checker, self.snapshot, receiver, "cssVars")
         {
             self.navigation(receiver_range, NavigationTarget::Vars(module.clone()), None);
+            if !bracket {
+                self.site(
+                    node_range(self.file, key),
+                    Scope::Variables(module.clone()),
+                    Insertion::Identifier,
+                    None,
+                );
+            } else if ast::is_string_literal_like(key) {
+                self.string(key, Scope::Variables(module.clone()), false);
+            } else {
+                let range = node_range(self.file, key);
+                if range.start == range.end {
+                    self.site(
+                        range,
+                        Scope::Variables(module.clone()),
+                        Insertion::Quoted,
+                        None,
+                    );
+                }
+            }
             if (!bracket || ast::is_string_literal_like(key))
                 && self
                     .snapshot

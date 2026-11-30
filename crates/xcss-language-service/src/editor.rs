@@ -402,6 +402,20 @@ impl ServiceSnapshot {
         offset: usize,
     ) -> Option<Vec<xcss_typescript::Completion>> {
         let parse = self.0.syntax(file)?;
+        if let Some(range) = variable_completion_range(parse, offset) {
+            return Some(
+                self.0
+                    .visible_variables(file, range)
+                    .into_iter()
+                    .map(|name| xcss_typescript::Completion {
+                        new_text: css_identifier(&name),
+                        label: name,
+                        kind: "variable",
+                        range,
+                    })
+                    .collect(),
+            );
+        }
         if let Some(start) = parse.source.text().get(..offset)?.rfind("@:") {
             let prefix = &parse.source.text()[start + 2..offset];
             let opaque = parse.tokens.iter().any(|t| {
@@ -536,6 +550,115 @@ impl ServiceSnapshot {
                 .collect(),
         )
     }
+}
+
+/// Inspect tokens inside a parsed value root so unfinished var() calls and
+/// empty arguments work without treating declarations or selectors as values.
+fn variable_completion_range(parse: &xcss_syntax::ParseResult, offset: usize) -> Option<TextRange> {
+    use xcss_syntax::ast::ValueKind;
+
+    if parse.tokens.iter().any(|token| {
+        matches!(
+            token.kind,
+            TokenKind::String | TokenKind::Comment | TokenKind::Raw
+        ) && token.range.start <= offset
+            && offset < token.range.end
+    }) {
+        return None;
+    }
+    for value in parse.tree.descendants().flat_map(|node| parse.values(node)) {
+        if offset < value.range.start || offset > value.range.end {
+            continue;
+        }
+        if value.descendants().iter().any(|part| {
+            matches!(&part.kind, ValueKind::Annotation { value, .. }
+                if value.range.end < offset && offset <= part.range.end)
+                || matches!(&part.kind, ValueKind::Call { name_range, .. }
+                    if name_range.start <= offset && offset <= name_range.end)
+        }) {
+            continue;
+        }
+        let tokens: Vec<_> = parse
+            .tokens
+            .iter()
+            .filter(|token| {
+                value.range.start <= token.range.start
+                    && token.range.end <= value.range.end
+                    && !matches!(token.kind, TokenKind::Whitespace | TokenKind::Comment)
+            })
+            .collect();
+        let current = tokens.iter().find(|token| {
+            token.kind == TokenKind::Word
+                && token.range.start <= offset
+                && offset <= token.range.end
+        });
+        let range = current.map_or(TextRange::new(offset, offset), |token| token.range);
+        if tokens
+            .iter()
+            .find(|token| token.range.start >= range.end)
+            .is_some_and(|token| parse.slice(token.range) == ":")
+        {
+            continue;
+        }
+        // (function name, argument index, tokens already in this argument)
+        let mut stack: Vec<(String, usize, usize)> = Vec::new();
+        let mut previous: Option<&xcss_syntax::Token> = None;
+        for &token in tokens
+            .iter()
+            .take_while(|token| token.range.start < range.start)
+        {
+            match parse.slice(token.range) {
+                "(" | "[" => {
+                    let name = previous
+                        .filter(|prior| {
+                            prior.kind == TokenKind::Word && prior.range.end == token.range.start
+                        })
+                        .map_or_else(String::new, |prior| {
+                            decode_identifier(parse.slice(prior.range))
+                        });
+                    if let Some(frame) = stack.last_mut() {
+                        frame.2 += 1;
+                    }
+                    stack.push((name, 0, 0));
+                }
+                ")" | "]" => {
+                    stack.pop();
+                }
+                "," => {
+                    if let Some(frame) = stack.last_mut() {
+                        frame.1 += 1;
+                        frame.2 = 0;
+                    }
+                }
+                _ => {
+                    if let Some(frame) = stack.last_mut() {
+                        frame.2 += 1;
+                    }
+                }
+            }
+            previous = Some(token);
+        }
+        if stack.iter().any(|frame| {
+            frame.0.eq_ignore_ascii_case("url") || frame.0.eq_ignore_ascii_case("selector")
+        }) {
+            continue;
+        }
+        let bare = current.is_some_and(|token| {
+            parse.slice(token.range).starts_with("--") && offset >= token.range.start + 2
+        });
+        let first_var_argument = stack.last().is_some_and(|frame| {
+            frame.0.eq_ignore_ascii_case("var") && frame.1 == 0 && frame.2 == 0
+        });
+        let empty_slot = current.is_some()
+            || tokens
+                .iter()
+                .find(|token| token.range.start >= offset)
+                .is_none_or(|token| matches!(parse.slice(token.range), "," | ")"));
+        if bare || first_var_argument && empty_slot {
+            return Some(range);
+        }
+    }
+    None
 }
 
 fn css_identifier(name: &str) -> String {

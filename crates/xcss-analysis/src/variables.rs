@@ -119,6 +119,7 @@ pub(super) fn analyze(db: &mut Database) {
             }
         }
     }
+    db.global_variables = globals.clone();
     for parse in parsed {
         let file = &parse.source.id;
         let mut raw = BTreeMap::<String, Raw>::new();
