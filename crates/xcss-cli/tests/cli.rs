@@ -512,7 +512,9 @@ fn cross_figma_import_overwrites_and_preserves_outputs_on_invalid_input() {
     fs::write(&globals, "old").unwrap();
     assert!(run().status.success());
     assert_eq!(fs::read_to_string(&globals).unwrap(), ":root {\n}\n");
-    fs::write(root.join("entry.xcss"),"@import './src/figma/globals.gen.xcss'; @import './src/figma/themes.xcss'; @import './src/figma/typography.gen.xcss'; .body { @:body; }").unwrap();
+    assert!(!root.join("src/figma/themes.xcss").exists());
+    assert!(!root.join("src/figma/themes.gen.xcss").exists());
+    fs::write(root.join("entry.xcss"),"@import './src/figma/globals.gen.xcss'; @import './src/figma/typography.gen.xcss'; .body { @:Body; }").unwrap();
     let compile = Command::new(env!("CARGO_BIN_EXE_xcss"))
         .current_dir(&root)
         .args(["compile", "entry.xcss", "--output", "out.css"])
@@ -522,6 +524,43 @@ fn cross_figma_import_overwrites_and_preserves_outputs_on_invalid_input() {
         compile.status.success(),
         "{}",
         String::from_utf8_lossy(&compile.stderr)
+    );
+    fs::write(
+        root.join("xcss.config.json"),
+        r#"{"cross-figma":{"output":"src/figma","themes":{"Dark":{"modes":{}}}}}"#,
+    )
+    .unwrap();
+    assert!(run().status.success());
+    let themes = root.join("src/figma/themes.gen.xcss");
+    assert_eq!(
+        fs::read_to_string(&themes).unwrap(),
+        "[data-theme=\"Dark\"] {\n}\n"
+    );
+    fs::write(root.join("entry.xcss"),"@import './src/figma/globals.gen.xcss'; @import './src/figma/themes.gen.xcss'; @import './src/figma/typography.gen.xcss'; .body { @:Body; }").unwrap();
+    let compile = Command::new(env!("CARGO_BIN_EXE_xcss"))
+        .current_dir(&root)
+        .args(["compile", "entry.xcss", "--output", "out.css"])
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    fs::write(root.join("src/figma/themes.xcss"), "legacy themes").unwrap();
+    fs::write(
+        root.join("xcss.config.json"),
+        r#"{"cross-figma":{"output":"src/figma","themes":{}}}"#,
+    )
+    .unwrap();
+    assert!(run().status.success());
+    assert_eq!(
+        fs::read_to_string(&themes).unwrap(),
+        "[data-theme=\"Dark\"] {\n}\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("src/figma/themes.xcss")).unwrap(),
+        "legacy themes"
     );
     fs::write(&snapshot, "{}").unwrap();
     assert!(!run().status.success());

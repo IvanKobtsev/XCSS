@@ -18,6 +18,8 @@ struct Config {
     themes: BTreeMap<String, Theme>,
     #[serde(default)]
     units: Units,
+    #[serde(default, rename = "lowercaseNames")]
+    lowercase_names: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,11 +48,11 @@ fn array<'a>(v: &'a Value, k: &str) -> Result<&'a Vec<Value>> {
     v[k].as_array()
         .ok_or_else(|| format!("Missing or invalid {k}"))
 }
-fn name(s: &str) -> Result<String> {
+fn name(s: &str, lowercase: bool) -> Result<String> {
     let mut out = String::new();
     for c in s.chars() {
         if c.is_ascii_alphanumeric() {
-            out.push(c.to_ascii_lowercase());
+            out.push(if lowercase { c.to_ascii_lowercase() } else { c });
         } else if !out.is_empty() && !out.ends_with('-') {
             out.push('-');
         }
@@ -114,7 +116,7 @@ impl<'a> Model<'a> {
         let mut used = BTreeSet::new();
         for v in array(snapshot, "variables")? {
             let id = field(v, "id")?.to_owned();
-            let n = name(field(v, "name")?)?;
+            let n = name(field(v, "name")?, config.lowercase_names)?;
             if !used.insert(n.clone()) {
                 return Err(format!("Variable name collision: {n}"));
             }
@@ -169,7 +171,7 @@ impl<'a> Model<'a> {
                     .map(|(_, v)| v)
             })
             .map(String::as_str)
-            .unwrap_or("")
+            .unwrap_or("px")
     }
     fn value(
         &self,
@@ -216,13 +218,19 @@ impl<'a> Model<'a> {
                             .filter(|x| (0.0..=1.0).contains(x))
                             .ok_or_else(|| format!("Invalid color {id}/{k}"))
                     };
-                    format!(
-                        "rgb({} {} {} / {})",
-                        (channel("r")? * 255.0).round(),
-                        (channel("g")? * 255.0).round(),
-                        (channel("b")? * 255.0).round(),
-                        channel("a")?
-                    )
+                    let byte = |v: f64| (v * 255.0).round() as u8;
+                    let rgb = format!(
+                        "#{:02x}{:02x}{:02x}",
+                        byte(channel("r")?),
+                        byte(channel("g")?),
+                        byte(channel("b")?)
+                    );
+                    let alpha = channel("a")?;
+                    if alpha == 1.0 {
+                        rgb
+                    } else {
+                        format!("{rgb}{:02x}", byte(alpha))
+                    }
                 }
                 t => return Err(format!("Unsupported variable type {t}")),
             }
@@ -273,7 +281,7 @@ fn generate(snapshot: &Value, config: &Config) -> Result<BTreeMap<String, String
             .collect())
     };
     for (screen, s) in &config.screens {
-        if name(screen)? != *screen
+        if name(screen, false)? != *screen
             || screen == "."
             || s.media.trim().is_empty()
             || s.media.contains(['{', '}', ';'])
@@ -296,11 +304,13 @@ fn generate(snapshot: &Value, config: &Config) -> Result<BTreeMap<String, String
             &overrides(&t.modes)?,
         ));
     }
-    files.insert("themes.xcss".into(), themes);
+    if !config.themes.is_empty() {
+        files.insert("themes.gen.xcss".into(), themes);
+    }
     let mut typography = String::new();
     let mut names = BTreeSet::new();
     for style in array(&snapshot["styles"], "text")? {
-        let n = name(field(style, "name")?)?;
+        let n = name(field(style, "name")?, config.lowercase_names)?;
         if !names.insert(n.clone()) {
             return Err(format!("Typography name collision: {n}"));
         }
@@ -431,6 +441,9 @@ fn generate(snapshot: &Value, config: &Config) -> Result<BTreeMap<String, String
             if !style[key].is_null() {
                 eprintln!("warning: unsupported typography property {key} in {n}");
             }
+        }
+        if !typography.is_empty() {
+            typography.push('\n');
         }
         typography.push_str(&format!(
             "@util {n} {{\n{}}}\n",
@@ -753,7 +766,8 @@ mod tests {
     fn update_swaps_names_and_preserves_deleted_references() {
         let root = std::env::temp_dir().join(format!("xcss-update-{}", std::process::id()));
         fs::create_dir_all(root.join("src")).unwrap();
-        let cfg = config();
+        let mut cfg = config();
+        cfg.lowercase_names = true;
         let old = fixture();
         import(&serde_json::to_vec(&old).unwrap(), &cfg, &root, false).unwrap();
         let source = ".a { width: --spacing-base; height: var(--spacing-alias); content: \"--spacing-base\"; /* --spacing-base */ padding: --spacing-base-extra; }";
@@ -791,7 +805,7 @@ mod tests {
                 .contains("previous snapshot")
         );
         import(&bytes, &config(), &root, false).unwrap();
-        let text = ":root { --new-name: 1; } .a { width: --spacing-base; }";
+        let text = ":root { --new-name: 1; } .a { width: --Spacing-Base; }";
         fs::write(root.join("a.xcss"), text).unwrap();
         let mut next = fixture();
         next["variables"][0]["name"] = "new-name".into();
@@ -806,12 +820,13 @@ mod tests {
     #[test]
     fn generates_modes_aliases_and_typography() {
         let output = generate(&fixture(), &config()).unwrap();
-        assert!(output["globals.gen.xcss"].contains("--spacing-base: 16px;"));
-        assert!(output["globals.gen.xcss"].contains("--spacing-alias: var(--spacing-base);"));
-        assert!(output["tablet-media.gen.xcss"].contains("--spacing-base: 8px;"));
-        assert!(!output["tablet-media.gen.xcss"].contains("--spacing-alias:"));
-        assert!(output["themes.xcss"].contains("[data-theme=\"compact\"]"));
-        assert!(output["typography.gen.xcss"].contains("@util heading-large"));
+        assert!(output["globals.gen.xcss"].contains("--Spacing-Base: 16px;"));
+        assert!(output["globals.gen.xcss"].contains("--Spacing-Alias: var(--Spacing-Base);"));
+        assert!(output["tablet-media.gen.xcss"].contains("--Spacing-Base: 8px;"));
+        assert!(!output["tablet-media.gen.xcss"].contains("--Spacing-Alias:"));
+        assert!(output["themes.gen.xcss"].contains("[data-theme=\"compact\"]"));
+        assert!(!output.contains_key("themes.xcss"));
+        assert!(output["typography.gen.xcss"].contains("@util Heading-Large"));
         assert!(output["typography.gen.xcss"].contains("line-height: 1.2;"));
         assert_eq!(output, generate(&fixture(), &config()).unwrap());
     }
@@ -826,7 +841,7 @@ mod tests {
                 .contains("cycle")
         );
         let mut snapshot = fixture();
-        snapshot["variables"][1]["name"] = "spacing base".into();
+        snapshot["variables"][1]["name"] = "Spacing Base".into();
         assert!(
             generate(&snapshot, &config())
                 .unwrap_err()
@@ -845,7 +860,177 @@ mod tests {
         let mut cfg = config();
         cfg.units.exact.insert("Spacing/Base".into(), "".into());
         assert!(
-            generate(&fixture(), &cfg).unwrap()["globals.gen.xcss"].contains("--spacing-base: 16;")
+            generate(&fixture(), &cfg).unwrap()["globals.gen.xcss"].contains("--Spacing-Base: 16;")
         );
+    }
+
+    #[test]
+    fn colors_use_hex_and_validate_all_channels() {
+        let mut snapshot = fixture();
+        snapshot["variables"][0]["resolvedType"] = "COLOR".into();
+        for (alpha, expected) in [
+            (1.0, "#ff8000"),
+            (0.5, "#ff800080"),
+            (0.0, "#ff800000"),
+            (0.999, "#ff8000ff"),
+        ] {
+            for mode in ["base", "small"] {
+                snapshot["variables"][0]["valuesByMode"][mode] =
+                    serde_json::json!({"r":1,"g":0.5,"b":0,"a":alpha});
+            }
+            let output = generate(&snapshot, &config()).unwrap();
+            assert!(output["globals.gen.xcss"].contains(&format!("--Spacing-Base: {expected};")));
+            assert!(output["globals.gen.xcss"].contains("--Spacing-Alias: var(--Spacing-Base);"));
+        }
+        for channel in ["r", "g", "b", "a"] {
+            for invalid in [
+                serde_json::json!(-0.01),
+                serde_json::json!(1.01),
+                Value::Null,
+                serde_json::json!("0.5"),
+            ] {
+                let mut invalid_snapshot = snapshot.clone();
+                invalid_snapshot["variables"][0]["valuesByMode"]["base"][channel] = invalid;
+                assert!(
+                    generate(&invalid_snapshot, &config())
+                        .unwrap_err()
+                        .contains("Invalid color")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn themes_are_only_generated_when_configured() {
+        for value in [
+            serde_json::json!({"output":"generated"}),
+            serde_json::json!({"output":"generated","themes":{}}),
+        ] {
+            let cfg: Config = serde_json::from_value(value).unwrap();
+            let output = generate(&fixture(), &cfg).unwrap();
+            assert!(!output.contains_key("themes.xcss"));
+            assert!(!output.contains_key("themes.gen.xcss"));
+        }
+    }
+
+    #[test]
+    fn numeric_variables_default_to_pixels_with_longest_prefix_overrides() {
+        let mut cfg = Config::default();
+        for (value, expected) in [(16.0, "16px"), (0.0, "0px"), (-2.5, "-2.5px")] {
+            let mut snapshot = fixture();
+            snapshot["variables"][0]["valuesByMode"]["base"] = value.into();
+            assert!(
+                generate(&snapshot, &cfg).unwrap()["globals.gen.xcss"]
+                    .contains(&format!("--Spacing-Base: {expected};"))
+            );
+        }
+        cfg.units.prefix.insert("Spacing/".into(), "rem".into());
+        cfg.units.prefix.insert("Spacing/B".into(), "em".into());
+        assert!(
+            generate(&fixture(), &cfg).unwrap()["globals.gen.xcss"]
+                .contains("--Spacing-Base: 16em;")
+        );
+        cfg.units.exact.insert("Spacing/Base".into(), "".into());
+        assert!(
+            generate(&fixture(), &cfg).unwrap()["globals.gen.xcss"].contains("--Spacing-Base: 16;")
+        );
+    }
+
+    #[test]
+    fn casing_policy_applies_to_names_bindings_and_collisions() {
+        let mut snapshot = fixture();
+        snapshot["styles"]["text"][0]["boundVariables"] =
+            serde_json::json!({"fontSize":{"id":"v"}});
+        for lowercase in [false, true] {
+            let mut cfg: Config = serde_json::from_value(
+                serde_json::json!({"output":"generated","lowercaseNames":lowercase}),
+            )
+            .unwrap();
+            cfg.screens.insert(
+                "Tablet".into(),
+                Screen {
+                    media: "(width < 1000px)".into(),
+                    modes: BTreeMap::new(),
+                },
+            );
+            cfg.themes.insert(
+                "Dark".into(),
+                Theme {
+                    modes: BTreeMap::new(),
+                },
+            );
+            let output = generate(&snapshot, &cfg).unwrap();
+            let (variable, utility) = if lowercase {
+                ("spacing-base", "heading-large")
+            } else {
+                ("Spacing-Base", "Heading-Large")
+            };
+            assert!(output["globals.gen.xcss"].contains(&format!("--{variable}: 16px;")));
+            assert!(output["globals.gen.xcss"].contains(&format!("var(--{variable})")));
+            assert!(output["typography.gen.xcss"].contains(&format!("@util {utility}")));
+            assert!(
+                output["typography.gen.xcss"].contains(&format!("font-size: var(--{variable});"))
+            );
+            assert!(output.contains_key("Tablet-media.gen.xcss"));
+            assert!(output["themes.gen.xcss"].contains("[data-theme=\"Dark\"]"));
+            assert_eq!(
+                name("123/ABC", lowercase).unwrap(),
+                if lowercase { "n-123-abc" } else { "n-123-ABC" }
+            );
+
+            let mut case_collision = snapshot.clone();
+            case_collision["variables"][1]["name"] = "spacing/base".into();
+            assert_eq!(generate(&case_collision, &cfg).is_err(), lowercase);
+            case_collision = snapshot.clone();
+            let mut style = snapshot["styles"]["text"][0].clone();
+            style["name"] = "heading/large".into();
+            case_collision["styles"]["text"]
+                .as_array_mut()
+                .unwrap()
+                .push(style);
+            assert_eq!(generate(&case_collision, &cfg).is_err(), lowercase);
+            case_collision["styles"]["text"][1]["name"] = "Heading Large".into();
+            assert!(
+                generate(&case_collision, &cfg)
+                    .unwrap_err()
+                    .contains("Typography name collision")
+            );
+        }
+    }
+
+    #[test]
+    fn utilities_have_one_blank_line_between_blocks() {
+        let mut snapshot = fixture();
+        snapshot["styles"]["text"] =
+            serde_json::json!([{"name":"First","fontSize":16},{"name":"Second","fontSize":24}]);
+        let output = generate(&snapshot, &config()).unwrap();
+        assert_eq!(
+            output["typography.gen.xcss"],
+            "@util First {\n  font-size: 16px;\n}\n\n@util Second {\n  font-size: 24px;\n}\n"
+        );
+    }
+
+    #[test]
+    fn update_migrates_lowercase_references_using_manifest() {
+        let root = std::env::temp_dir().join(format!("xcss-update-casing-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let bytes = serde_json::to_vec(&fixture()).unwrap();
+        let mut cfg = config();
+        cfg.lowercase_names = true;
+        import(&bytes, &cfg, &root, false).unwrap();
+        fs::write(root.join("a.xcss"), ".a { width: --spacing-base; height: var(--spacing-alias); content: \"--spacing-base\"; /* --spacing-base */ }").unwrap();
+        cfg.lowercase_names = false;
+        import(&bytes, &cfg, &root, true).unwrap();
+        let changed = fs::read_to_string(root.join("a.xcss")).unwrap();
+        assert!(changed.contains("width: --Spacing-Base; height: var(--Spacing-Alias);"));
+        assert!(changed.contains("\"--spacing-base\"; /* --spacing-base */"));
+        let manifest: Manifest =
+            serde_json::from_slice(&fs::read(root.join("generated").join(MANIFEST)).unwrap())
+                .unwrap();
+        assert_eq!(manifest.version, 1);
+        assert_eq!(manifest.names["v"], "Spacing-Base");
+        import(&bytes, &cfg, &root, true).unwrap();
+        assert_eq!(changed, fs::read_to_string(root.join("a.xcss")).unwrap());
+        fs::remove_dir_all(root).unwrap();
     }
 }
