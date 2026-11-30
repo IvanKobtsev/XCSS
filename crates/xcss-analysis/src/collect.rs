@@ -245,7 +245,7 @@ pub(super) fn collect(
                         s.kind == SymbolKind::Keyframe
                             && s.location.file == *file
                             && s.name == name
-                            && s.global == keyframes.global
+                            && s.global == (keyframes.global || file.is_global())
                     })
                     .map(|s| s.id)
                 {
@@ -268,7 +268,7 @@ pub(super) fn collect(
                         SymbolKind::Keyframe,
                         scope,
                         ValueType::Unknown,
-                        keyframes.global,
+                        keyframes.global || file.is_global(),
                     );
                 }
             }
@@ -286,6 +286,7 @@ pub(super) fn collect(
             child_scope = db.scope(file, node.range, Some(scope));
             child_classes.clear();
             for (name, range, global) in selector_classes(parse, node) {
+                let global = global || file.is_global();
                 let existing = db
                     .symbols
                     .iter()

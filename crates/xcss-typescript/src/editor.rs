@@ -46,7 +46,7 @@ pub enum NavigationTarget {
     Module(FileId),
     Vars(FileId),
     Variants(FileId),
-    Provided(FileId, String),
+    Variable(FileId, String),
 }
 
 pub struct Navigation {
@@ -393,7 +393,7 @@ impl Collector<'_> {
                 && self
                     .snapshot
                     .module_interface(&module)
-                    .is_some_and(|interface| interface.provided_variables.contains_key(key.text()))
+                    .is_some_and(|interface| interface.variables.contains_key(key.text()))
             {
                 let range = if bracket {
                     self.string_range(key, false).map(|(range, _)| range)
@@ -403,7 +403,7 @@ impl Collector<'_> {
                 if let Some(range) = range {
                     self.navigation(
                         range,
-                        NavigationTarget::Provided(module, key.text().into()),
+                        NavigationTarget::Variable(module, key.text().into()),
                         Some("xcssProvidedVariable"),
                     );
                 }

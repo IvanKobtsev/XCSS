@@ -51,6 +51,7 @@ pub(super) fn render(
     };
     let mut out = Mapped::default();
     match &value.kind {
+        ValueKind::Annotation { value, .. } => return render(lower, parse, value, frame, context),
         ValueKind::Call { arguments, .. } => {
             let target = lower
                 .snapshot

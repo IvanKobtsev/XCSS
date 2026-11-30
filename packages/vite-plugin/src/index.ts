@@ -33,11 +33,15 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
   const jsxModules = new Set<string>()
   const idFor = (path: string) => normalizePath(relative(root, path))
   const fileFor = (id: string) => normalizePath(resolvePath(root, id))
+  const globalCssId = () => normalizePath(join(root, '__xcss_globals__.css'))
+  const globalImport = () => [...sources.keys()].some(id => id.toLowerCase().endsWith('.global.xcss')) ? 'import ' + JSON.stringify(globalCssId()) + ';\n' : ''
   const utilityCssId = () => normalizePath(join(root, '__xcss_utils.css'))
   const invalidate = (server: ViteDevServer) => {
     projectVersion++
     sync = undefined
     for (const id of [...activeIds, ...jsxModules]) { const module = server.moduleGraph.getModuleById(id); if (module) server.moduleGraph.invalidateModule(module) }
+    const globals = server.moduleGraph.getModuleById(globalCssId())
+    if (globals) server.moduleGraph.invalidateModule(globals)
     const shared = server.moduleGraph.getModuleById(utilityCssId())
     if (shared) server.moduleGraph.invalidateModule(shared)
   }
@@ -81,6 +85,14 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       if (version === projectVersion) classError = error instanceof Error ? error : new Error(String(error))
     }
   }
+  async function ensureSynchronized() {
+    for (;;) {
+      const version = projectVersion
+      await (sync ??= synchronize(version).catch(error => { sync = undefined; throw error }))
+      if (version === projectVersion) return
+      sync = undefined
+    }
+  }
   function resultFor(result: NativeCompilation, fail: (error: { message: string; id?: string; loc?: { file: string; line: number; column: number } }) => never): Map<string, NativeArtifact> {
     if (!result.success) {
       const diagnostic = result.diagnostics.find(d => d.severity === 'error')
@@ -111,12 +123,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
     async transform(code, id) {
       if (!/\.[cm]?[jt]sx?$/i.test(id)) return
       jsxModules.add(id)
-      for (;;) {
-        const version = projectVersion
-        await (sync ??= synchronize(version).catch(error => { sync = undefined; throw error }))
-        if (version === projectVersion) break
-        sync = undefined
-      }
+      await ensureSynchronized()
       // Vite turns load/transform watch dependencies into client imports. Missing
       // optional configs belong only to the server watcher (for creation events).
       for (const config of configFiles) {
@@ -125,10 +132,17 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       }
       if (classError && /['"]@cross-css\/vite['"]/.test(code)) this.error(classError.message)
       const file = idFor(id)
+      for (const warning of classPlan?.diagnostics.filter(item => item.severity === 'warning' && item.moduleId === file) ?? []) {
+        this.warn({ message: warning.message, id, loc: { file: id, line: warning.line, column: warning.column - 1 } })
+      }
       const diagnostic = classPlan?.diagnostics.find(item => ['XC-001', 'XC-002', 'XC-003', 'XC-009', 'XC-010', 'XC-011', 'XC-012', 'XC-013'].includes(item.code) && item.moduleId === file)
       if (diagnostic) this.error({ message: diagnostic.message, id, loc: { file: id, line: diagnostic.line, column: diagnostic.column - 1 } })
       const sites = classPlan?.sites.filter(site => site.moduleId === file) ?? []
-      if (!sites.length) return /\.[jt]sx$/i.test(id) ? (framework === 'solid' ? transformSolid(code, id) : transformReact(code, id)) : undefined
+      if (!sites.length) {
+        const transformed = /\.[jt]sx$/i.test(id) ? (framework === 'solid' ? transformSolid(code, id) : transformReact(code, id)) : undefined
+        const prelude = globalImport()
+        return prelude ? { code: prelude + (transformed?.code ?? code), map: null } : transformed
+      }
       const imports = new Set<string>()
       const modules = new Map<string, NativeArtifact>()
       let apply = '__xcssApplyOverride'
@@ -169,10 +183,10 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       let output = render(0, code.length)
       if (/\.[jt]sx$/i.test(id)) output = (framework === 'solid' ? transformSolid(output, id) : transformReact(output, id))?.code ?? output
       const helperImport = 'import { applyOverride as ' + apply + ', resolveVariants as ' + variants + ', resolveVariantProps as ' + variantProps + ' } from "@cross-css/vite";'
-      return { code: output + '\n' + helperImport + '\n' + [...imports].map(path => 'import ' + JSON.stringify(path) + ';').join('\n'), map: null }
+      return { code: globalImport() + output + '\n' + helperImport + '\n' + [...imports].map(path => 'import ' + JSON.stringify(path) + ';').join('\n'), map: null }
     },
     async resolveId(source, importer, options) {
-      if (source === utilityModuleId || source === utilityCssId()) return source
+      if (source === globalCssId() || source === utilityModuleId || source === utilityCssId()) return source
       if (parseVirtualId(source)) return source
       if (!isCrossCssId(source)) return null
       const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
@@ -182,13 +196,25 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       return virtual?.id ?? null
     },
     async load(id) {
+      if (id === globalCssId()) {
+        await ensureSynchronized()
+        for (const module of sources.keys()) this.addWatchFile(fileFor(module))
+        const result = compiler.compileGlobals()
+        resultFor(result, error => this.error(error))
+        for (const diagnostic of result.diagnostics) if (diagnostic.severity === 'warning') this.warn({ message: diagnostic.message, id: fileFor(diagnostic.moduleId) })
+        const artifact = result.artifacts[0]
+        if (!artifact) return { code: '', map: null, moduleSideEffects: true }
+        const map = JSON.parse(artifact.sourceMap)
+        map.sources = map.sources.map((source: string) => fileFor(source)); map.sourceRoot = ''
+        return { code: artifact.css, map, moduleSideEffects: true }
+      }
       if (id === utilityModuleId) {
         utilityAsset = 'pending'
         return { code: `if (typeof document !== 'undefined') { const href = new URL("__XCSS_SHARED_UTILITIES_URL__", document.baseURI).href; if (![...document.querySelectorAll('link[rel="stylesheet"]')].some(link => link.href === href)) { const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = href; document.head.append(link); } }`, moduleSideEffects: true }
       }
       if (id === utilityCssId()) {
         // Refresh from source on every shared-sheet request, including HMR removals.
-        await (sync ??= synchronize(projectVersion).catch(error => { sync = undefined; throw error }))
+        await ensureSynchronized()
         const result = compiler.compileUtilities([...utilityEntries].sort())
         resultFor(result, error => this.error(error))
         const shared = result.utilities
@@ -202,12 +228,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       // Vite's native CSS ?url loader emits and rewrites the stylesheet asset.
       if (virtual.kind !== 'module' && virtual.mode === 'url') return null
       activeIds.add(id)
-      for (;;) {
-        const version = projectVersion
-        await (sync ??= synchronize(version).catch(error => { sync = undefined; throw error }))
-        if (version === projectVersion) break
-        sync = undefined
-      }
+      await ensureSynchronized()
       // Vite turns load/transform watch dependencies into client imports. Missing
       // optional configs belong only to the server watcher (for creation events).
       for (const config of configFiles) {
@@ -260,7 +281,8 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
         for (const dependency of module.stylesheetDependencies) visit(dependency)
         imports.push('import ' + JSON.stringify(createCssId(fileFor(moduleId))) + ';')
       }
-      visit(entry)
+      if (!entry.toLowerCase().endsWith('.global.xcss')) visit(entry)
+      else imports.push(globalImport())
       const dictionary = (values: Record<string, string>) => 'JSON.parse(' + JSON.stringify(JSON.stringify(values)) + ')'
       return {
         code: [...imports, 'export const styles = ' + dictionary(artifact.classes) + ';', 'export const cssVars = ' + dictionary(artifact.cssVars) + ';'].join('\n'),
@@ -306,9 +328,21 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
         : JSON.stringify(base + utilityFile)
       return { code: code.replace(/(["'])__XCSS_SHARED_UTILITIES_URL__\1/g, href), map: null }
     },
-    transformIndexHtml: { order: 'post', handler() {
+    transformIndexHtml: { order: 'pre', async handler() {
+      await ensureSynchronized()
+      if (!globalImport()) return
+      return [{ tag: 'script', attrs: { type: 'module' }, children: globalImport(), injectTo: 'head-prepend' }]
+    } },
+    generateBundle: { order: 'post', handler(_options, bundle) {
       if (!utilityFile) return
-      return [{ tag: 'link', attrs: { rel: 'stylesheet', href: base + utilityFile }, injectTo: 'head' }]
+      for (const asset of Object.values(bundle)) {
+        if (asset.type === 'asset' && asset.fileName.endsWith('.html') && typeof asset.source === 'string') {
+          const link = '<link rel="stylesheet" href="' + (base + utilityFile).replaceAll('&', '&amp;').replaceAll('"', '&quot;') + '">'
+          asset.source = /<\/head>/i.test(asset.source)
+            ? asset.source.replace(/<\/head>/i, match => link + match)
+            : link + asset.source
+        }
+      }
     } },
     handleHotUpdate(context) {
       if (!projectSource.test(context.file) && !configFiles.has(normalizePath(context.file))) return
@@ -316,6 +350,8 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       const affected = new Set<ModuleNode>(context.modules)
       for (const id of activeIds) { const module = context.server.moduleGraph.getModuleById(id); if (module) affected.add(module) }
       for (const id of jsxModules) { const module = context.server.moduleGraph.getModuleById(id); if (module) affected.add(module) }
+      const globals = context.server.moduleGraph.getModuleById(globalCssId())
+      if (globals) affected.add(globals)
       const shared = context.server.moduleGraph.getModuleById(utilityCssId())
       if (shared) affected.add(shared)
       return [...affected]

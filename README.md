@@ -143,7 +143,7 @@ Create `Button.xcss` and import its named exports.
 
 ```xcss
 @vars {
-  @provided --button-width: length = 0px;
+  --button-width: length = 0px;
 }
 
 @variants Tone: .primary, .secondary;

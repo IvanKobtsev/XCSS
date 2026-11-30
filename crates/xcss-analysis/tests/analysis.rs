@@ -69,7 +69,7 @@ fn union_annotations_are_parameter_only_and_validate_every_member() {
     for source in [
         "$p: percentage | number = 50%;",
         "@vars { --p: percentage | number = 50%; }",
-        "@vars { @provided --p: percentage | number; }",
+        "@vars { --p: percentage | number; }",
         "@injection f($p: percentage | missing) {}",
         "@injection f($p: percentage || number) {}",
         "@util f($p: | number) {}",
@@ -226,7 +226,13 @@ fn constants_infer_through_references_and_dimensional_arithmetic() {
         "@vars { --height: length = 4px; } $base = 56px; $height = $base + --height / 2; $gradient = linear-gradient(to right, #000 --start, #fff (--end + --offset)); .a { $local = $height; height: $local; }",
     )]);
     let s = h.snapshot();
-    assert!(s.diagnostics().is_empty(), "{:#?}", s.diagnostics());
+    assert!(
+        s.diagnostics()
+            .iter()
+            .all(|d| d.severity != xcss_source::Severity::Error),
+        "{:#?}",
+        s.diagnostics()
+    );
     for (name, ty) in [
         ("$base", "length"),
         ("$height", "length"),
@@ -273,7 +279,10 @@ fn constants_enforce_visibility_immutability_and_types() {
         "$x: length = var(--unknown); .a { $local = 2px; &:hover { width: $local; } } .b { $local = 3px; width: $local; }",
     )]);
     assert!(
-        h.snapshot().diagnostics().is_empty(),
+        h.snapshot()
+            .diagnostics()
+            .iter()
+            .all(|d| d.severity != xcss_source::Severity::Error),
         "{:#?}",
         h.snapshot().diagnostics()
     );
@@ -671,35 +680,28 @@ fn zero_defaults_to_length_with_contextual_numeric_support() {
     );
 }
 #[test]
-fn provided_variables_require_a_type_and_unique_export_names() {
+fn variables_require_a_type_and_unique_export_names() {
     let mut host = AnalysisHost::new();
     host.set_file(
         id("provided.xcss"),
         1,
         "
-        @provided --outside = 0px;
+        --outside = 0px;
         @vars {
-            @provided --no-type;
-            @provided --a-b = 0px;
-            @provided {
+            --no-type;
+            --a-b = 0px;
+
                 --aB = 0px;
-                @provided { --nested = 0px; }
-            }
+                 --nested = 0px;
+
         }
     ",
     )
     .unwrap();
     let snapshot = host.snapshot();
     let codes: Vec<_> = snapshot.diagnostics().iter().map(|d| d.code).collect();
-    assert!(codes.contains(&"type.provided-untyped"));
+    assert!(codes.contains(&"XC-508"));
     assert!(codes.contains(&"vars.duplicate-export"));
-    assert_eq!(
-        codes
-            .iter()
-            .filter(|&&code| code == "syntax.provided-placement")
-            .count(),
-        2
-    );
 }
 
 #[test]

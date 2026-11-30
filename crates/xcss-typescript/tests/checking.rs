@@ -97,7 +97,7 @@ fn missing_exports_do_not_cascade_into_container_errors() {
     host.set_file(
         FileId("a.xcss".into()),
         1,
-        ".button {} @vars { @provided --width = 1px; }",
+        ".button {} @vars { --width = 1px; }",
     )
     .unwrap();
     let p = project(&[
@@ -136,7 +136,7 @@ const map = { [v.absent]: '2px', [v.width]: '3px' };
     );
     assert_eq!(
         codes.iter().filter(|&&code| code == "XC-007").count(),
-        1,
+        0,
         "{diagnostics:?}"
     );
 }
@@ -185,8 +185,8 @@ fn provided_vars_check_effective_jsx_maps() {
         1,
         "
         @vars {
-            @provided --width = 0px;
-            @provided --size: length-percentage;
+            --width = 0px;
+            --size: length-percentage;
             --private = 0px;
         }
     ",
@@ -195,7 +195,7 @@ fn provided_vars_check_effective_jsx_maps() {
     host.set_file(
         FileId("b.xcss".into()),
         1,
-        "@vars { @provided { --angle = 0deg; --count: integer; --color: color; } }",
+        "@vars {  --angle = 0deg; --count: integer; --color: color;  }",
     )
     .unwrap();
     let snapshot = host.snapshot();
@@ -277,7 +277,6 @@ a.unknown;
     assert_eq!(
         actual,
         [
-            ("XC-006", "private"),
             ("XC-006", "'missing'"),
             ("XC-006", "misspelled"),
             ("XC-008", "percentage(2)"),
@@ -285,7 +284,6 @@ a.unknown;
             ("XC-008", "maybe"),
             ("XC-008", "wrong"),
             ("XC-008", "wrong"),
-            ("XC-007", "{ '--private': px(2) }"),
             ("XC-007", "{ [dynamic]: px(2) }"),
             ("XC-007", "xVars"),
             ("XC-006", "unknown"),
@@ -489,4 +487,57 @@ fn missing_modules_and_config_errors_are_not_hidden() {
         let reason = check(&inputs, &snapshot).unwrap_err();
         assert!(reason.contains(missing), "{reason}");
     }
+}
+
+#[test]
+fn inferred_raw_contracts_check_injections_from_any_importer() {
+    let mut host = AnalysisHost::new();
+    host.set_file(FileId("a.xcss".into()), 1, ".box { width: --width; height: var(--height, 0px); animation-duration: (--duration as time); }").unwrap();
+    let p = project(&[
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions":{"strict":true,"jsx":"preserve","module":"esnext","moduleResolution":"bundler"},"files":["app.tsx","other.tsx"]}"#,
+        ),
+        (
+            "app.tsx",
+            r#"import { cssVars } from './a.xcss';
+        declare global { namespace JSX { interface IntrinsicElements { div: any } } }
+        const values = { [cssVars.width]: '10px', '--duration': '2s' } as const;
+        <div xVars={{ ...values }} />;
+        <div xVars={{ [cssVars.width]: '20%' }} />;
+        <div xVars={{ [cssVars.width]: '2s' }} />;
+        <div style={{ '--height': '10px' }} />;"#,
+        ),
+        (
+            "other.tsx",
+            "import { styles } from './a.xcss'; <div className={styles.box} />;",
+        ),
+    ]);
+    let diagnostics = check(&p, &host.snapshot()).unwrap();
+    assert_eq!(
+        diagnostics.iter().filter(|d| d.code == "XC-506").count(),
+        1,
+        "{diagnostics:?}"
+    );
+    assert_eq!(
+        diagnostics.iter().filter(|d| d.code == "XC-510").count(),
+        1,
+        "{diagnostics:?}"
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .all(|d| d.severity == xcss_source::Severity::Warning),
+        "{diagnostics:?}"
+    );
+    assert_eq!(
+        diagnostics
+            .iter()
+            .find(|d| d.code == "XC-506")
+            .unwrap()
+            .location
+            .file
+            .0,
+        "a.xcss"
+    );
 }

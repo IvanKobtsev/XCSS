@@ -93,6 +93,68 @@ impl AnalysisHost {
 #[derive(Clone)]
 pub struct AnalysisSnapshot(Arc<Database>);
 impl AnalysisSnapshot {
+    /// Standalone ignore comments suppress warnings on the next physical line.
+    pub fn warning_suppressed(&self, diagnostic: &Diagnostic) -> bool {
+        let Some(parse) = self.syntax(&diagnostic.location.file) else {
+            return false;
+        };
+        let Some(at) = parse.source.byte_to_utf16(diagnostic.location.range.start) else {
+            return false;
+        };
+        parse
+            .tokens
+            .iter()
+            .filter(|t| t.kind == TokenKind::Comment)
+            .any(|token| {
+                let Some(comment) = parse.slice(token.range).strip_prefix("//") else {
+                    return false;
+                };
+                let Some(list) = comment.trim_start().strip_prefix("@xcss-ignore") else {
+                    return false;
+                };
+                list.starts_with(char::is_whitespace)
+                    && parse.source.text()[..token.range.start]
+                        .rsplit('\n')
+                        .next()
+                        .is_some_and(|line| line.trim().is_empty())
+                    && parse
+                        .source
+                        .byte_to_utf16(token.range.start)
+                        .is_some_and(|p| p.line + 1 == at.line)
+                    && list
+                        .split(',')
+                        .any(|code| code.trim().eq_ignore_ascii_case(diagnostic.code))
+            })
+    }
+    /// Advisory availability diagnostics using statically recognized importing-file injections.
+    pub fn variable_diagnostics(&self, injected: &BTreeSet<(FileId, String)>) -> Vec<Diagnostic> {
+        let mut diagnostics = vec![];
+        for (file, interface) in &self.0.interfaces {
+            for variable in interface.variables.values().filter(|v| {
+                !v.declared && !injected.contains(&(file.clone(), v.scoped_name.clone()))
+            }) {
+                for location in &variable.uses {
+                    let mut diagnostic = Diagnostic::error(
+                        "XC-506",
+                        file,
+                        location.range,
+                        format!(
+                            "Variable {} is not declared in this module or a global :root, and is not injected through xVars by an importer.",
+                            variable.scoped_name
+                        ),
+                    );
+                    diagnostic.severity = xcss_source::Severity::Warning;
+                    if !self.warning_suppressed(&diagnostic) {
+                        diagnostics.push(diagnostic);
+                    }
+                }
+            }
+        }
+        diagnostics
+    }
+    pub fn global_files(&self) -> impl Iterator<Item = &FileId> {
+        self.files().filter(|file| file.is_global())
+    }
     pub fn suffix_length(&self) -> usize {
         self.0.names.length
     }
@@ -332,7 +394,26 @@ impl AnalysisSnapshot {
     pub fn signature(&self, id: SymbolId) -> Option<&InjectionSignature> {
         self.0.signatures.get(&id)
     }
+    pub fn variable_at(
+        &self,
+        file: &FileId,
+        offset: usize,
+    ) -> Option<(&VariableContract, &Location)> {
+        self.module_interface(file)?
+            .variables
+            .values()
+            .find_map(|v| {
+                v.declarations
+                    .iter()
+                    .chain(&v.uses)
+                    .find(|l| l.range.contains(offset))
+                    .map(|l| (v, l))
+            })
+    }
     pub fn type_at(&self, file: &FileId, offset: usize) -> Option<&ValueType> {
+        if let Some((variable, _)) = self.variable_at(file, offset) {
+            return Some(&variable.value_type);
+        }
         self.symbol_at(file, offset)
             .map(|s| &s.value_type)
             .or_else(|| {

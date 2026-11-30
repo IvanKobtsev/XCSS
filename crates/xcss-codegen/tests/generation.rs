@@ -225,8 +225,8 @@ fn provided_variable_exports_match_scoped_css() {
             "a.xcss",
             "
         @vars {
-            @provided --provided-width = 0px;
-            @provided { local --other-provided-var: angle; }
+            --provided-width = 0px;
+             local --other-provided-var: angle;
             --private = 1px;
         }
         .a { width: --provided-width; rotate: --other-provided-var; margin: --private; }
@@ -237,7 +237,7 @@ fn provided_variable_exports_match_scoped_css() {
     )
     .unwrap();
     let module = &result.modules[0];
-    assert_eq!(module.css_vars.len(), 2);
+    assert_eq!(module.css_vars.len(), 3);
     let width = &module.css_vars["providedWidth"];
     let angle = &module.css_vars["otherProvidedVar"];
     assert_eq!(width, &module.custom_properties["--provided-width"]);
@@ -248,7 +248,7 @@ fn provided_variable_exports_match_scoped_css() {
     }
     assert!(module.css.contains("inherits: false"));
     assert!(!module.css.contains("@provided"));
-    assert!(!module.css_vars.contains_key("private"));
+    assert!(module.css_vars.contains_key("private"));
 }
 #[test]
 fn variants_are_erased_and_static_exports_match_generation() {
@@ -1165,7 +1165,7 @@ fn functions_keep_definition_and_argument_origins() {
 
 #[test]
 fn functions_preserve_arithmetic_grouping_and_register_initializers() {
-    let result = compile(&[("a.xcss", "@function plus($n: length) => $n + 2px; @vars { @provided --gap = @:plus(3px); } .a { width: 2 * @:plus(3px); height: --gap; }")], "a.xcss", &[]).unwrap();
+    let result = compile(&[("a.xcss", "@function plus($n: length) => $n + 2px; @vars { --gap = @:plus(3px); } .a { width: 2 * @:plus(3px); height: --gap; }")], "a.xcss", &[]).unwrap();
     let css = &result.modules[0].css;
     assert!(css.contains("width: 10px"), "{css}");
     assert!(
@@ -1210,4 +1210,45 @@ fn function_expansion_is_bounded_and_maps_keep_argument_origins() {
         errors.iter().any(|d| d.code == "generate.expansion-limit"),
         "{errors:?}"
     );
+}
+
+#[test]
+fn global_files_and_inline_annotations_emit_mapped_css_in_order() {
+    let mut host = AnalysisHost::new();
+    host.set_file(id("a-reset.global.xcss"), 1, ":root { --theme: red; } .reset { margin: 0; } @keyframes spin { to { rotate: 1turn; } } .reset { animation: spin 1s; }").unwrap();
+    host.set_file(id("z-theme.global.xcss"), 1, ":root { --theme: blue; }")
+        .unwrap();
+    host.set_file(id("box.xcss"), 1, ".box { --raw: 1px; width: (--width as length); transition: width (--duration as time) linear; color: --theme; }").unwrap();
+    let snapshot = host.snapshot();
+    let globals = xcss_codegen::generate_globals(&snapshot, &GenerateOptions::default(), None)
+        .unwrap()
+        .unwrap();
+    assert!(globals.css.contains(".reset {"), "{}", globals.css);
+    assert!(globals.css.contains("@keyframes spin"), "{}", globals.css);
+    assert!(globals.css.find("red").unwrap() < globals.css.find("blue").unwrap());
+    let result = generate(
+        &snapshot,
+        &id("box.xcss"),
+        &GenerateOptions {
+            include_globals: true,
+            ..GenerateOptions::default()
+        },
+    )
+    .unwrap();
+    let module = &result.modules[0];
+    assert!(!module.css.contains(" as "), "{}", module.css);
+    assert!(
+        module
+            .css
+            .contains("transition: width var(--duration) linear"),
+        "{}",
+        module.css
+    );
+    assert!(module.css.contains("width: var(--width)"));
+    assert_eq!(module.css_vars["raw"], "--raw");
+    assert_eq!(module.css_vars["width"], "--width");
+    assert!(!module.css_vars.contains_key("theme"));
+    assert!(module.css.find(".reset").unwrap() < module.css.find(".box_").unwrap());
+    assert!(module.source_map.contains("a-reset.global.xcss"));
+    assert!(module.source_map.contains("box.xcss"));
 }

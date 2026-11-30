@@ -89,7 +89,7 @@ test('editor API returns UTF-16 facts without invoking compilation', () => {
   service.setResolution(uri, './lib', 'file:///lib.xcss')
   const position = { line: 0, character: source.indexOf('paint') }
   const document = service.document(uri)
-  assert.deepEqual(document.diagnostics, [])
+  assert.deepEqual(document.diagnostics.map(d => d.code), ['XC-506'])
   assert.equal(service.definition(uri, position)[0].uri, 'file:///lib.xcss')
   assert.equal(service.references(uri, position, false).length, 1)
   assert.deepEqual(service.hover(uri, position).signature.parameters, [

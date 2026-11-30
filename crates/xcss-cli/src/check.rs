@@ -102,7 +102,7 @@ pub(super) fn check_project(args: &[String]) -> Result<(), String> {
             service.set_resolution(id.clone(), specifier, target);
         }
     }
-    let mut failed = report(root, &service.snapshot(), sources.keys());
+    let mut failed = false;
     let typescript_files = config.as_ref().map_err(Clone::clone).and_then(|config| {
         config
             .as_deref()
@@ -122,6 +122,7 @@ pub(super) fn check_project(args: &[String]) -> Result<(), String> {
         Ok(None) => {}
     }
     let snapshot = service.snapshot();
+    failed |= report(root, &snapshot, sources.keys());
     let range = |r: &xcss_language_service::Range| {
         serde_json::json!({
             "start": { "line": r.start.line, "character": r.start.character },

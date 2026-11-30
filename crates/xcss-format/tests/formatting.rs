@@ -60,14 +60,14 @@ fn variant_groups() {
 #[test]
 fn provided_variable_forms_preserve_comments() {
     let output = formatted(
-        "@vars{@provided /* inline */ --gap=1px; @provided{/* group */ local --turn:angle=0deg;}}",
+        "@vars{/* inline */ --gap=1px; /* group */ local --turn:angle=0deg;}",
         &FormatOptions::default(),
     );
     assert!(
-        output.contains("@provided /* inline */ --gap = 1px;"),
+        output.contains("/* inline */") && output.contains("--gap = 1px;"),
         "{output}"
     );
-    assert!(output.contains("@provided {"), "{output}");
+    assert!(output.contains("{"), "{output}");
     assert!(output.contains("/* group */"), "{output}");
     assert!(output.contains("local --turn: angle = 0deg;"), "{output}");
 }

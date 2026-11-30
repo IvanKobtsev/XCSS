@@ -41,7 +41,7 @@ pub fn declaration(file: &FileId, interface: &ModuleInterface, precise: bool) ->
         ));
     }
     text.push_str("};\nexport declare const cssVars: {\n");
-    for (key, variable) in &interface.provided_variables {
+    for (key, variable) in &interface.variables {
         text.push_str(&format!(
             "  readonly {}: {};\n",
             quote(key),
@@ -116,7 +116,7 @@ fn with_program<T>(
         && snapshot.files().any(|file| {
             snapshot
                 .module_interface(file)
-                .is_some_and(|interface| !interface.provided_variables.is_empty())
+                .is_some_and(|interface| !interface.variables.is_empty())
         });
     if precise {
         files.insert(

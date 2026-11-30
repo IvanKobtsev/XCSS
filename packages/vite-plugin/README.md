@@ -106,7 +106,7 @@ Custom components keep their original JSX and props.
 
 ```xcss
 @vars {
-  @provided --provided-width = 0px;
+  --provided-width = 0px;
 }
 .box { width: --provided-width; }
 ```
@@ -126,12 +126,27 @@ The runtime merges `xVars` into `style` on intrinsic elements, including when
 `xVars` takes precedence.
 
 Run `xcss check --project tsconfig.app.json` to check that each key resolves to a
-provided variable and that its value matches the XCSS type. Unit helpers such as
+custom property and that its value matches the XCSS contract. Every non-global
+variable used or declared in a module is exported through `cssVars`; only
+`@vars` names receive suffixes. Inferred-contract mismatches warn. Unit helpers such as
 `px`, `percentage`, and `vh` accept a finite number or numeric string and
 preserve the unit in the return type. Compatible literals work directly. For
 reusable maps, keep literal values narrow with `as const` or use a unit helper. Use an
 explicit `CssValue<'length'>` assertion for a dynamic CSS string whose type you
 know, such as a constructed `calc()` expression.
+
+## Global styles
+
+Files ending in `.global.xcss` load automatically before module CSS, in sorted
+project-relative path order. No TSX import is required. Their class and keyframe
+names remain unchanged; `@vars` names still receive suffixes. Ordinary variables
+on `:root` become project-wide variables and stay out of module `cssVars` exports.
+A `:root` variable in a regular module produces a warning.
+
+Undeclared variables infer types from their CSS use sites. Use
+`(--duration as time)` when a type needs to be explicit. XCSS warns if no module
+or global declaration supplies a variable and no importing TSX file injects it
+through `xVars`. CSS fallbacks do not suppress this warning.
 
 ## Composing classes in React
 

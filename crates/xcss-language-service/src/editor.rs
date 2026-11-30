@@ -85,16 +85,38 @@ impl ServiceSnapshot {
                     .into_iter()
                     .collect();
             }
-            NavigationTarget::Provided(file, key) => {
+            NavigationTarget::Variable(file, key) => {
                 return self
                     .0
                     .module_interface(file)
-                    .and_then(|interface| interface.provided_variables.get(key))
-                    .and_then(|variable| self.location(&variable.location))
+                    .and_then(|interface| interface.variables.get(key))
                     .into_iter()
+                    .flat_map(|variable| {
+                        if variable.declarations.is_empty() {
+                            std::slice::from_ref(&variable.location)
+                        } else {
+                            variable.declarations.as_slice()
+                        }
+                    })
+                    .filter_map(|location| self.location(location))
                     .collect();
             }
-            NavigationTarget::Vars(file) => (file, NodeKind::Vars, "@vars"),
+            NavigationTarget::Vars(file) => {
+                return self
+                    .0
+                    .module_interface(file)
+                    .into_iter()
+                    .flat_map(|i| i.variables.values())
+                    .flat_map(|v| {
+                        if v.declarations.is_empty() {
+                            std::slice::from_ref(&v.location)
+                        } else {
+                            v.declarations.as_slice()
+                        }
+                    })
+                    .filter_map(|l| self.location(l))
+                    .collect();
+            }
             NavigationTarget::Variants(file) => (file, NodeKind::Variants, "@variants"),
         };
         self.0

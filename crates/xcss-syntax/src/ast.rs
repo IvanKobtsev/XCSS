@@ -83,6 +83,10 @@ pub enum ValueKind {
         arguments: Vec<Value>,
     },
     CustomProperty(String),
+    Annotation {
+        value: Box<Value>,
+        annotation: String,
+    },
     Parameter(String),
     Operator(char),
     Function {
@@ -174,6 +178,7 @@ impl Value {
             return values;
         }
         match &self.kind {
+            ValueKind::Annotation { value, .. } => values.extend(value.descendants()),
             ValueKind::Function { arguments, .. }
             | ValueKind::Call { arguments, .. }
             | ValueKind::Group(arguments)
@@ -214,7 +219,6 @@ pub struct Parameter<'a> {
 }
 #[derive(Clone, Debug)]
 pub struct Variable<'a> {
-    pub provided: bool,
     pub name: &'a str,
     pub range: TextRange,
     pub inherits: bool,
@@ -484,14 +488,12 @@ impl ParseResult {
             return None;
         }
         let tokens = self.significant(node.header);
-        let provided = self.token_text(tokens.first()?) == "@";
-        let tokens = tokens.get(if provided { 2 } else { 0 }..)?;
+
         let inherits = self.token_text(tokens.first()?) != "local";
         let name = *tokens.get(usize::from(!inherits))?;
         let (annotation, initial) =
             self.annotation_initial(TextRange::new(name.range.end, node.header.end));
         Some(Variable {
-            provided,
             name: self.token_text(name),
             range: name.range,
             inherits,
@@ -653,7 +655,23 @@ impl ParseResult {
                     end = close.range.end;
                     *cursor += 1;
                 }
-                ValueKind::Group(children)
+                if text == "("
+                    && children.len() >= 3
+                    && matches!(children[0].kind, ValueKind::CustomProperty(_))
+                    && self.slice(children[1].range) == "as"
+                {
+                    ValueKind::Annotation {
+                        value: Box::new(children[0].clone()),
+                        annotation: self
+                            .slice(TextRange::new(
+                                children[2].range.start,
+                                children.last().unwrap().range.end,
+                            ))
+                            .to_owned(),
+                    }
+                } else {
+                    ValueKind::Group(children)
+                }
             } else if token.kind == TokenKind::Word
                 && tokens.get(*cursor + 1).is_some_and(|next| {
                     self.token_text(next) == "(" && next.range.start == token.range.end

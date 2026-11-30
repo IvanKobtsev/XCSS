@@ -25,6 +25,9 @@ pub struct GenerateOptions {
     pub asset_resolutions: AssetResolutions,
     pub override_uses: BTreeMap<FileId, BTreeMap<String, BTreeSet<String>>>,
     pub minify: bool,
+    /// Include discovered global files before this entry. Hosts sharing CSS use generate_globals instead.
+    pub include_globals: bool,
+    pub injected_variables: BTreeSet<(FileId, String)>,
     pub output_paths: BTreeMap<FileId, String>,
     pub bundle: bool,
     /// Optional host path coordinate system for asset rebasing; never used for hashes.
@@ -180,7 +183,18 @@ pub fn generate(
         }
     }
     let mut modules = Vec::new();
-    let mut diagnostics = Vec::new();
+    let mut diagnostics: Vec<_> = snapshot
+        .diagnostics()
+        .iter()
+        .filter(|d| required.contains(&d.location.file) && d.severity == Severity::Warning)
+        .cloned()
+        .collect();
+    diagnostics.extend(
+        snapshot
+            .variable_diagnostics(&options.injected_variables)
+            .into_iter()
+            .filter(|d| required.contains(&d.location.file)),
+    );
     let mut utility_rules = BTreeMap::new();
     let mut utility_order = Vec::new();
     let mut utility_sources = BTreeSet::new();
@@ -321,7 +335,7 @@ pub fn generate(
             css_vars: snapshot
                 .module_interface(file)
                 .into_iter()
-                .flat_map(|interface| &interface.provided_variables)
+                .flat_map(|interface| &interface.variables)
                 .map(|(key, variable)| (key.clone(), variable.scoped_name.clone()))
                 .collect(),
             stylesheet_dependencies: Vec::new(),
@@ -390,6 +404,37 @@ pub fn generate(
         }
         modules = vec![bundle_modules(entry, &modules)?];
     }
+    if options.include_globals
+        && let Some(global) =
+            generate_globals(snapshot, options, options.output_paths.get(entry).cloned())?
+    {
+        let global_id = global.module_id.clone();
+        diagnostics.extend(
+            snapshot
+                .diagnostics()
+                .iter()
+                .filter(|d| d.location.file.is_global() && d.severity == Severity::Warning)
+                .cloned(),
+        );
+        diagnostics.extend(
+            snapshot
+                .variable_diagnostics(&options.injected_variables)
+                .into_iter()
+                .filter(|d| d.location.file.is_global()),
+        );
+        let module = modules.iter_mut().find(|m| m.module_id == *entry).unwrap();
+        if entry.is_global() {
+            module.css = global.css;
+            module.source_map = global.source_map;
+            module.source_dependencies = global.source_dependencies;
+        } else {
+            module.stylesheet_dependencies.insert(0, global_id);
+            modules.push(global);
+            modules = vec![bundle_modules(entry, &modules)?];
+        }
+    }
+    diagnostics.retain(|d| !snapshot.warning_suppressed(d));
+    diagnostics.dedup();
     Ok(GeneratedProject {
         entry: entry.clone(),
         modules,
@@ -607,11 +652,15 @@ fn backend(
                 };
                 globals.insert(
                     name.clone(),
-                    names
-                        .local
-                        .get(&(file.clone(), name.clone()))
-                        .cloned()
-                        .unwrap_or_else(|| snapshot.scoped_name(namespace, file, name)),
+                    if file.is_global() {
+                        name.clone()
+                    } else {
+                        names
+                            .local
+                            .get(&(file.clone(), name.clone()))
+                            .cloned()
+                            .unwrap_or_else(|| snapshot.scoped_name(namespace, file, name))
+                    },
                 );
             }
         }
@@ -706,4 +755,63 @@ fn without_line_comments(text: &str) -> String {
         bytes[token.range.start..token.range.end].fill(b' ');
     }
     String::from_utf8(bytes).unwrap()
+}
+
+/// Compile all discovered global roots in deterministic order into one mapped stylesheet.
+pub fn generate_globals(
+    snapshot: &AnalysisSnapshot,
+    options: &GenerateOptions,
+    output: Option<String>,
+) -> Result<Option<GeneratedModule>, Vec<Diagnostic>> {
+    let mut files: Vec<_> = snapshot.global_files().cloned().collect();
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let entry = FileId("__xcss_globals__.css".into());
+    let mut options = options.clone();
+    options.include_globals = false;
+    options.bundle = false;
+    options.utilities_output_path = Some(output.clone().unwrap_or_else(|| entry.0.clone()));
+    for file in &files {
+        options.output_paths.insert(
+            file.clone(),
+            output.clone().unwrap_or_else(|| entry.0.clone()),
+        );
+    }
+    let mut modules = vec![];
+    let mut utilities = vec![];
+    for file in &files {
+        let project = generate(snapshot, file, &options)?;
+        modules.extend(project.modules);
+        utilities.extend(project.utilities);
+    }
+    if let Some(shared) = merge_utilities(utilities)? {
+        let utility_id = FileId("__xcss_global_utilities__.css".into());
+        modules.push(GeneratedModule {
+            module_id: utility_id.clone(),
+            css: shared.css,
+            source_map: shared.source_map,
+            classes: BTreeMap::new(),
+            overrides: BTreeMap::new(),
+            custom_properties: BTreeMap::new(),
+            css_vars: BTreeMap::new(),
+            stylesheet_dependencies: vec![],
+            native_imports: vec![],
+            source_dependencies: shared.source_dependencies,
+        });
+        files.insert(0, utility_id);
+    }
+    modules.push(GeneratedModule {
+        module_id: entry.clone(),
+        css: String::new(),
+        source_map: "{\"version\":3,\"sources\":[],\"names\":[],\"mappings\":\"\"}".into(),
+        classes: BTreeMap::new(),
+        overrides: BTreeMap::new(),
+        custom_properties: BTreeMap::new(),
+        css_vars: BTreeMap::new(),
+        stylesheet_dependencies: files,
+        native_imports: vec![],
+        source_dependencies: vec![],
+    });
+    bundle_modules(&entry, &modules).map(Some)
 }

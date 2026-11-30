@@ -182,3 +182,47 @@ pub fn local_class_names(parse: &ParseResult) -> std::collections::BTreeSet<Stri
         .map(|(name, _, _)| name)
         .collect()
 }
+
+/// Whether any selector's subject is explicitly constrained to the document root.
+pub fn targets_root(parse: &ParseResult, node: &Node) -> bool {
+    let header = crate::mask_line_comments(parse.slice(node.header));
+    let Ok(list) = ParserBuilder::new(&header)
+        .syntax(raffia::Syntax::Css)
+        .build()
+        .parse::<SelectorList>()
+    else {
+        return false;
+    };
+    list.selectors.iter().any(selector_targets_root)
+}
+fn selector_targets_root(selector: &ComplexSelector<'_>) -> bool {
+    let Some(ComplexSelectorChild::CompoundSelector(subject)) = selector.children.last() else {
+        return false;
+    };
+    compound_targets_root(subject)
+}
+fn compound_targets_root(subject: &CompoundSelector<'_>) -> bool {
+    subject.children.iter().any(|simple| {
+        let SimpleSelector::PseudoClass(pseudo) = simple else {
+            return false;
+        };
+        if interpolable_ident_is_one_of(&pseudo.name, &["root"]) && pseudo.arg.is_none() {
+            return true;
+        }
+        if !interpolable_ident_is_one_of(&pseudo.name, &["is", "where", "global"]) {
+            return false;
+        }
+        let Some(argument) = &pseudo.arg else {
+            return false;
+        };
+        match &argument.kind {
+            PseudoClassSelectorArgKind::SelectorList(list) => {
+                list.selectors.iter().any(selector_targets_root)
+            }
+            PseudoClassSelectorArgKind::CompoundSelectorList(list) => {
+                list.selectors.iter().any(compound_targets_root)
+            }
+            _ => false,
+        }
+    })
+}

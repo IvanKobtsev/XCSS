@@ -282,15 +282,21 @@ impl ServiceSnapshot {
     }
     pub fn plain_diagnostics(&self, file: &FileId) -> Vec<PlainDiagnostic> {
         let suppressions = self.suppressions(file);
-        let typescript = if self.0.syntax(file).is_none() && self.1.files.contains_key(file) {
+        let typescript = if self.1.config.is_some() {
             self.typescript_check().as_deref().unwrap_or_default()
         } else {
             &[]
+        };
+        let availability = if self.1.config.is_none() || self.typescript_check().is_err() {
+            self.0.variable_diagnostics(&Default::default())
+        } else {
+            vec![]
         };
         self.0
             .diagnostics()
             .iter()
             .chain(typescript)
+            .chain(&availability)
             .filter(|d| &d.location.file == file)
             .filter_map(|d| {
                 let (code, label, legacy_code) = diagnostic_catalog::metadata(d.code);
@@ -319,6 +325,18 @@ impl ServiceSnapshot {
         let Some(offset) = self.offset(file, position) else {
             return vec![];
         };
+        if let Some((variable, _)) = self.0.variable_at(file, offset).filter(|(v, _)| !v.scoped) {
+            return variable
+                .declarations
+                .iter()
+                .chain(if variable.declarations.is_empty() {
+                    std::slice::from_ref(&variable.location)
+                } else {
+                    &[]
+                })
+                .filter_map(|l| self.location(l))
+                .collect();
+        }
         if let Some(symbol) = self.0.symbol_at(file, offset) {
             return self.location(&symbol.location).into_iter().collect();
         }
@@ -341,6 +359,18 @@ impl ServiceSnapshot {
         let Some(offset) = self.offset(file, position) else {
             return vec![];
         };
+        if let Some((variable, _)) = self.0.variable_at(file, offset).filter(|(v, _)| !v.scoped) {
+            return variable
+                .uses
+                .iter()
+                .chain(if include_declaration {
+                    variable.declarations.as_slice()
+                } else {
+                    &[]
+                })
+                .filter_map(|l| self.location(l))
+                .collect();
+        }
         let symbols = self.exported_symbols_at(file, offset);
         if !symbols.is_empty() {
             return self.exported_references(&symbols, include_declaration);

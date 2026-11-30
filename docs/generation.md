@@ -6,8 +6,12 @@
 default, class dictionaries, declared custom-property names, source maps, and
 native and source dependencies. `GenerateOptions` supports minification,
 per-module output identities for URL rebasing, and utility bundling.
-The `css_vars` artifact dictionary exposes scoped names for variables marked
-`@provided`, keyed by their JavaScript export names.
+The `css_vars` artifact dictionary exposes all non-global variables used or
+declared in the module. `@vars` names are suffixed; other names remain unchanged.
+`ModuleInterface.variables` contains their unified `VariableContract` metadata.
+`generate_globals` emits discovered global files once in sorted path order.
+`include_globals` prepends them to an entry; Vite shares a separate global sheet.
+Native hosts can call `Compiler.compileGlobals()` after supplying project files.
 `xcss-core` re-exports these APIs and provides project inspection/compilation.
 
 `GeneratedProject.utilities` optionally contains shared composed-utility CSS,
@@ -141,3 +145,10 @@ No Sass variables, loops or functions are supported. Compilation errors do not
 replace CLI output. CLI names are plain .css, with adjacent .css.map and
 .exports.json artifacts. Native CSS imports and assets remain downstream inputs;
 the generator rebases them according to their origin and output location.
+
+Contextual variable inference uses checked-in Rust grammar tables generated from
+css-tree 3.2.1. Regenerate them with `node npm/generate-variable-grammar.mjs` after
+installing workspace dependencies; `--check` verifies the generated output.
+Upstream licenses are included in `CSS-GRAMMAR-LICENSE` in the analysis crate
+and native packages. Grammar matching is bounded; unsupported or ambiguous
+positions request an explicit inline type annotation.

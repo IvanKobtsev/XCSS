@@ -165,11 +165,11 @@ The editor resolves named XCSS imports through the TypeScript project.
 `definitionDetails(uri, position)` returns the original UTF-16 `origin`
 range and all `targets`. `definition` continues to return just the targets.
 Class accesses return every source selector that contributes to the export.
-`cssVars` accesses resolve to their provided declaration, and the named
+`cssVars` accesses resolve to their declarations or first reference, and the named
 exports themselves navigate to the module or its corresponding directives.
 
 `document(uri)` also returns TypeScript tokens for XCSS imports, class members,
-and provided variable members. Their kinds are `xcssImport`,
+and variable members. Their kinds are `xcssImport`,
 `xcssClassMember`, and `xcssProvidedVariable`. Pass `false` as the optional
 second argument when requesting diagnostics without tokens.
 
@@ -332,3 +332,9 @@ XC-010 reports invalid specificity literals, XC-011 untraceable or nullable
 inputs, XC-012 repeated overrides, and XC-013 escaping helper invocations. These
 checks share the unsaved project inputs used by editor and CLI diagnostics.
 Authored selector specificity scores remain unchanged by helper usage.
+
+Variable diagnostics use XC-506 (unavailable variable), XC-507 (root declaration
+in a non-global file), XC-508 (unknown type), XC-509 (conflicting type constraints),
+and XC-510 (injected value violates an inferred contract). These are advisory and
+support the existing next-line suppression directives in XCSS. The legacy
+`xcssProvidedVariable` token name remains stable for editor adapters.

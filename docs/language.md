@@ -136,30 +136,88 @@ behavior. `@raw` contents remain literal.
 references inside XCSS are removed. Declare `"@/*": ["./*"]` for the old CLI
 mapping, or `"@/*": ["./src/*"]` for a source-directory mapping.
 
-## Provided custom properties
+## Custom properties and JavaScript injection
 
-Mark a variable inside `@vars` with `@provided` to expose its scoped CSS name
-to JavaScript. Both forms can appear in the same block.
+Every non-global custom property used or declared in a module appears in its
+`cssVars` export. Keys remove the leading dashes and camel-case hyphenated names.
+Different names producing the same key are an error. Repeated declarations of
+the same property share one export.
+
+`@vars` declarations retain their unique suffix and registration behavior.
+Ordinary CSS declarations and undeclared references keep their original names:
 
 ```xcss
-@vars {
-  @provided --provided-width = 0px;
-  @provided {
-    --rotation: angle;
-    local --item-gap = 8px;
-  }
-  --private-offset = 0px;
+@vars { --offset = 8px; }
+.box {
+  --border-color: red;
+  margin: --offset;
+  width: --box-width;
+  border-color: --border-color;
+  transition: width (--duration as time) linear;
 }
-
-.box { width: --provided-width; rotate: --rotation; }
 ```
 
-The module's `cssVars` export contains `providedWidth`, `rotation`, and
-`itemGap`. The names come from the declared custom properties with the leading
-dashes removed and hyphen-separated parts converted to camelCase. If two
-declarations produce the same key, compilation reports an error. Each provided
-variable needs a type annotation or an initializer whose type XCSS can infer.
-`local` controls inheritance in both declaration forms.
+Here `cssVars.offset` contains the suffixed name; `borderColor`, `boxWidth`,
+and `duration` contain `--border-color`, `--box-width`, and `--duration`.
+
+An undeclared variable receives its type from its CSS use sites: `boxWidth`
+accepts `length | percentage`. All uses must agree. Ordinary declarations infer
+types from their initializer values; repeated declarations contribute a union.
+When inference is unavailable, annotate a use with `(--name as type)` or a union
+such as `(--size as length | percentage)`. The annotation establishes a contract
+throughout the module and disappears from emitted CSS. It does not declare a
+CSS value or generate an `@property` registration.
+
+```tsx
+import { styles, cssVars } from './Box.xcss'
+import { px, ms } from '@cross-css/vite/units'
+
+<div className={styles.box}
+  xVars={{ [cssVars.boxWidth]: px(200), [cssVars.duration]: ms(150) }} />
+```
+
+XCSS warns when a reference has no module declaration, global declaration, or
+statically recognized `xVars` injection in any importing TSX file. This also
+applies to `var(--name, fallback)`. Only `xVars` establishes injection evidence;
+`style` assignments do not. Literal keys such as `'--box-width'` work too.
+Resolvable object aliases and spreads are supported. Keep reusable literal maps
+narrow with `as const`, or use the unit helpers. Dynamic keys cannot establish
+injection evidence. This check does not prove that an injected element is an
+ancestor of every use.
+
+Unknown types, conflicting inferred contracts, and injected values that violate
+an inferred contract produce warnings. Explicit `@vars` type mismatches retain
+their existing errors. Exporting a variable name alone does not supply a value.
+
+**Migration:** `@provided` has been removed. Remove the inline marker and unwrap
+its grouped form, leaving declarations directly inside `@vars`. All variables
+are now exported automatically, including formerly private declarations.
+
+## Global files and variables
+
+Name application-wide styles `reset.global.xcss` or `theme.global.xcss`.
+Vite and CLI compilation discover these files within the project scan, without
+TSX imports. Files are emitted once in normalized project-relative path order,
+before module styles. Use filename prefixes or CSS layers to control precedence.
+Global files preserve class and keyframe names; explicit `@vars` declarations
+still receive unique suffixes.
+
+```xcss
+// theme.global.xcss
+:root { --brand-color: rebeccapurple; }
+@media (prefers-color-scheme: dark) {
+  :root { --brand-color: lavender; }
+}
+```
+
+Ordinary custom properties declared on `:root` in global files are available
+throughout the project and excluded from other modules' `cssVars` dictionaries.
+A module's own declaration takes precedence in its contract. Declarations on
+`:root .child` belong to the child and do not establish global variables.
+
+A `:root` declaration in a regular `.xcss` file remains visible to that module's
+analysis, but warns because it does not establish a project-wide variable.
+Move it to a global file to make it globally discoverable.
 
 ## Injection and util parameter unions
 

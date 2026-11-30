@@ -28,7 +28,7 @@ interface Fixture {
 function checkFixture(app: Fixture) {
   const width = app.cssVars.providedWidth
   expect(width).toMatch(/^--provided-width_[0-9a-z]{3}$/)
-  expect(Object.keys(app.cssVars)).toEqual(['angle', 'providedWidth'])
+  expect(Object.keys(app.cssVars)).toEqual(['angle', 'private', 'providedWidth'])
   expect(app.emptyVars).toEqual({})
   expect(app.html).toContain(`height:200px;${width}:24px`)
   expect(app.html).toContain(`style="${width}:24px" class="${app.styles.box}"`)

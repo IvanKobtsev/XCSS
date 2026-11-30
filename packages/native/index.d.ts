@@ -326,5 +326,6 @@ export declare class Compiler {
  removeFile(moduleId: string, revision: number): void
  setResolution(importer: string, specifier: string, target?: string | undefined | null): void
  compileUtilities(entries: Array<string>): NativeCompilation
+ compileGlobals(): NativeCompilation
  compile(entry: string, minify?: boolean | undefined | null, bundle?: boolean | undefined | null): NativeCompilation
 }

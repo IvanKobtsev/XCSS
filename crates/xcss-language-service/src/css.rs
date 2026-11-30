@@ -199,11 +199,12 @@ impl ServiceSnapshot {
             return typed(&self.0.value_type(file, value), out);
         }
         match &value.kind {
+            ValueKind::Annotation { .. } => return typed(&self.0.value_type(file, value), out),
             ValueKind::Parameter(_) | ValueKind::CustomProperty(_) => {
                 return self
                     .0
-                    .symbol_at(file, value.range.start)
-                    .is_some_and(|s| typed(&s.value_type, out));
+                    .type_at(file, value.range.start)
+                    .is_some_and(|ty| typed(ty, out));
             }
             ValueKind::Function { name, .. } if name.eq_ignore_ascii_case("var") => return false,
             ValueKind::Group(parts) | ValueKind::Sequence(parts)

@@ -16,6 +16,12 @@ pub fn scoped_property(file: &FileId, name: &str) -> String {
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct FileId(pub String);
 
+impl FileId {
+    pub fn is_global(&self) -> bool {
+        self.0.to_ascii_lowercase().ends_with(".global.xcss")
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TextRange {
     pub start: usize,

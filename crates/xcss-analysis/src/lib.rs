@@ -15,6 +15,8 @@ mod functions;
 mod host;
 mod registration;
 mod types;
+mod variable_inference;
+mod variables;
 mod variants;
 use collect::collect;
 use constants::analyze_constants;
@@ -23,7 +25,7 @@ pub use host::{AnalysisHost, AnalysisSnapshot, UpdateError};
 pub use registration::registration_initial_is_independent;
 use types::checked_type;
 pub use types::{DIMENSION_UNITS, VALUE_KINDS, infer_type};
-pub use variants::{ModuleInterface, ProvidedVariable};
+pub use variants::{ModuleInterface, VariableContract};
 
 #[derive(Default)]
 struct Database {
@@ -458,6 +460,28 @@ fn analyze(
             ));
         }
     }
+    // Raw custom-property names share the CSS namespace with generated @vars names.
+    for parse in &parsed {
+        for node in parse.tree.descendants() {
+            if let Some(declaration) = parse.declaration(node) {
+                let name = decode_identifier(declaration.property);
+                if name.starts_with("--") {
+                    reserved.insert(("variable".into(), name));
+                }
+            }
+            for value in parse.values(node) {
+                for part in value.descendants() {
+                    if let ValueKind::CustomProperty(name) = &part.kind
+                        && db
+                            .local(&parse.source.id, name, SymbolKind::Variable)
+                            .is_none()
+                    {
+                        reserved.insert(("variable".into(), name.clone()));
+                    }
+                }
+            }
+        }
+    }
     match xcss_source::Names::allocate(suffix_length, identities, &reserved) {
         Ok(names) => db.names = names,
         Err(error) => {
@@ -466,6 +490,7 @@ fn analyze(
             }
         }
     }
+    variables::analyze(&mut db);
     variants::analyze(&mut db);
     for i in 0..db.expressions.len() {
         let expression = db.expressions[i].clone();
@@ -652,7 +677,17 @@ fn ambiguous_arithmetic(value: &str) -> bool {
         })
 }
 fn expression_type(db: &Database, file: &FileId, value: &Value) -> ValueType {
+    if let ValueKind::Annotation { annotation, .. } = &value.kind {
+        return ValueType::union(
+            types::without_comments(annotation)
+                .split('|')
+                .map(|t| ValueType::named(t.trim())),
+        );
+    }
     match &value.kind {
+        ValueKind::Annotation { annotation, .. } => {
+            ValueType::union(annotation.split('|').map(|t| ValueType::named(t.trim())))
+        }
         ValueKind::Call { name_range, .. } => db
             .references
             .iter()
@@ -666,6 +701,14 @@ fn expression_type(db: &Database, file: &FileId, value: &Value) -> ValueType {
             .find(|r| r.location.file == *file && r.location.range == value.range)
             .and_then(|r| r.target)
             .map(|id| db.symbols[id.0].value_type.clone())
+            .or_else(|| {
+                db.interfaces
+                    .get(file)?
+                    .variables
+                    .values()
+                    .find(|v| v.uses.iter().any(|l| l.range == value.range))
+                    .map(|v| v.value_type.clone())
+            })
             .unwrap_or(ValueType::Unknown),
         ValueKind::Group(values) | ValueKind::Sequence(values) => {
             let direct = infer_type(db.files[file].slice(value.range));

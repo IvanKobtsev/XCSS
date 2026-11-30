@@ -154,7 +154,11 @@ fn constants_have_types_navigation_tokens_and_revisioned_values() {
     host.set_file(file.clone(), 2, source.replace("56px", "red"))
         .unwrap();
     assert!(!host.snapshot().diagnostics(&file).is_empty());
-    assert!(old.diagnostics(&file).is_empty());
+    assert!(
+        old.diagnostics(&file)
+            .iter()
+            .all(|d| d.severity != xcss_source::Severity::Error)
+    );
     assert_eq!(
         host.snapshot()
             .hover(&file, position)
@@ -186,7 +190,13 @@ fn multifile_queries_and_immutable_results() {
     host.set_file(file.clone(), 1, source.into()).unwrap();
     host.set_resolution(file.clone(), "./lib".into(), Some(lib.clone()));
     let old = host.snapshot();
-    assert!(old.diagnostics(&file).is_empty());
+    assert_eq!(
+        old.diagnostics(&file)
+            .iter()
+            .map(|d| d.code)
+            .collect::<Vec<_>>(),
+        ["XC-506"]
+    );
     assert_eq!(old.definition(&file, at(source, "paint"))[0].file, lib);
     let hover = old.hover(&file, at(source, "paint")).unwrap();
     assert_eq!(hover.kind, HoverSymbolKind::Injection);
@@ -207,7 +217,10 @@ fn multifile_queries_and_immutable_results() {
     );
     assert_eq!(old.references(&file, at(source, "paint"), false).len(), 1);
     assert_eq!(old.references(&file, at(source, "paint"), true).len(), 2);
-    assert!(old.definition(&file, at(source, "--global")).is_empty());
+    assert_eq!(
+        old.definition(&file, at(source, "--global"))[0].range.start,
+        at(source, "--global")
+    );
     let tokens = old.semantic_tokens(&file);
     assert!(
         tokens
@@ -221,7 +234,13 @@ fn multifile_queries_and_immutable_results() {
     }
     host.remove_file(&lib, 2).unwrap();
     assert!(!host.snapshot().diagnostics(&file).is_empty());
-    assert!(old.diagnostics(&file).is_empty());
+    assert_eq!(
+        old.diagnostics(&file)
+            .iter()
+            .map(|d| d.code)
+            .collect::<Vec<_>>(),
+        ["XC-506"]
+    );
     assert_eq!(old.definition(&file, at(source, "paint")).len(), 1);
 }
 #[test]

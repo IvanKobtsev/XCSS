@@ -114,7 +114,14 @@ fn run() -> Result<(), String> {
     let snapshot = host.snapshot();
     let mut override_uses =
         BTreeMap::<FileId, BTreeMap<String, std::collections::BTreeSet<String>>>::new();
-    if let Some(config) = project_arg {
+    let mut injected_variables = Default::default();
+    let project_config = xcss_resolver::ProjectConfig::load(&root)?;
+    if let Some(config) = project_arg.or_else(|| {
+        project_config
+            .tsconfig
+            .is_file()
+            .then_some(project_config.tsconfig)
+    }) {
         let config = canonical(config).map_err(|e| e.to_string())?;
         let project = check::class_inputs(&root, &config)?;
         let has_sources = project.files.keys().any(|id| {
@@ -137,6 +144,15 @@ fn run() -> Result<(), String> {
             if !errors.is_empty() {
                 return Err(errors.join("\n"));
             }
+            injected_variables = plan.injected_variables;
+            for diagnostic in plan.diagnostics.iter().filter(|d| {
+                d.severity == Severity::Warning && !d.location.file.0.ends_with(".xcss")
+            }) {
+                eprintln!(
+                    "{}: warning {}: {}",
+                    diagnostic.location.file.0, diagnostic.code, diagnostic.message
+                );
+            }
             for site in plan.sites.values().flatten() {
                 if let Some(level) = &site.level {
                     for origin in &site.origins {
@@ -156,6 +172,8 @@ fn run() -> Result<(), String> {
         &snapshot,
         &entry,
         &GenerateOptions {
+            include_globals: true,
+            injected_variables,
             override_uses,
             asset_resolutions: asset_options.asset_resolutions,
             output_paths,
@@ -185,7 +203,10 @@ fn run() -> Result<(), String> {
     })?;
     for warning in &result.diagnostics {
         if warning.severity == Severity::Warning {
-            eprintln!("{}: warning: {}", warning.location.file.0, warning.message);
+            eprintln!(
+                "{}: warning {}: {}",
+                warning.location.file.0, warning.code, warning.message
+            );
         }
     }
     let mut writes = Vec::new();

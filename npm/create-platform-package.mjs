@@ -31,7 +31,7 @@ const manifest = {
     url: 'git+https://github.com/IvanKobtsev/XCSS.git',
   },
   main: 'xcss.node',
-  files: ['xcss.node', cliFile, 'README.md', 'LICENSE', 'TSRS-LICENSE', 'TSRS-NOTICE'],
+  files: ['xcss.node', cliFile, 'README.md', 'LICENSE', 'CSS-GRAMMAR-LICENSE', 'TSRS-LICENSE', 'TSRS-NOTICE'],
   os: [os],
   cpu: [cpu],
   engines: { node: '^20.19.0 || >=22.12.0' },
@@ -44,3 +44,5 @@ await copyFile(join(root, 'packages', 'native', 'README.md'), join(outputDir, 'R
 await copyFile(join(root, 'LICENSE'), join(outputDir, 'LICENSE'))
 await copyFile(join(root, 'packages', 'native', 'TSRS-LICENSE'), join(outputDir, 'TSRS-LICENSE'))
 await copyFile(join(root, 'packages', 'native', 'TSRS-NOTICE'), join(outputDir, 'TSRS-NOTICE'))
+
+await copyFile(join(root, 'packages', 'native', 'CSS-GRAMMAR-LICENSE'), join(outputDir, 'CSS-GRAMMAR-LICENSE'))

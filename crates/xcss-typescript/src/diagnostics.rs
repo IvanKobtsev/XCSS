@@ -99,7 +99,7 @@ pub(crate) fn contract_errors(
                 if !issue.matches(range) && !issue.matches(node_range(file, node)) {
                     return None;
                 }
-                if let Some(error) = provided_member_error(checker, snapshot, file, id, node) {
+                if let Some(error) = variable_member_error(checker, snapshot, file, id, node) {
                     return Some(error);
                 }
                 if node.kind() == Kind::ElementAccessExpression && !ast::is_string_literal_like(key)
@@ -167,7 +167,7 @@ fn member_access(node: P<Node>) -> Option<(P<Node>, P<Node>)> {
     }
 }
 
-pub(crate) fn provided_member_error(
+pub(crate) fn variable_member_error(
     checker: &mut Checker,
     snapshot: &AnalysisSnapshot,
     file: P<SourceFile>,
@@ -191,7 +191,7 @@ pub(crate) fn provided_member_error(
     let module = dictionary_module(checker, snapshot, receiver, "cssVars")?;
     (!snapshot
         .module_interface(&module)?
-        .provided_variables
+        .variables
         .contains_key(name))
     .then(|| {
         Diagnostic::error(
@@ -199,7 +199,7 @@ pub(crate) fn provided_member_error(
             id,
             node_range(file, key),
             message![
-                "Provided variable ",
+                "Variable ",
                 Part::single_quote(name),
                 " can't be found in ",
                 Part::single_quote(&module.0),

@@ -6,7 +6,7 @@ test('definition details and TypeScript token kinds use the same source ranges',
   const service = new LanguageService()
   const uri = 'app.ts'
   const source = 'import { cssVars as vars } from "./theme.xcss"; /* 😀 */ vars.buttonWidth;'
-  service.setFile('theme.xcss', 1, '@vars { @provided --button-width: length; }')
+  service.setFile('theme.xcss', 1, '@vars { --button-width: length; }')
   service.setTypescriptProject('tsconfig.json')
   service.setTypescriptFile('tsconfig.json', 1, '{"files":["app.ts"]}')
   service.setTypescriptFile(uri, 1, source)

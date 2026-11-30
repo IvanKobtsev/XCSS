@@ -25,7 +25,7 @@ fn labels(snapshot: &ServiceSnapshot, file: &str, pos: Position) -> Vec<String> 
 #[test]
 fn named_exports_and_members_have_distinct_targets_and_tokens() {
     let mut service = LanguageService::new();
-    let css = "@import recipes from './recipes';\n@vars { @provided --button-width: length; }\n@vars { @provided { --gap: length; } }\n@variants Button: .hello;\n@variants Other: .hello;\n.hello { @:recipes.paint; }\n.hello {}";
+    let css = "@import recipes from './recipes';\n@vars { --button-width: length; }\n@vars {  --gap: length;  }\n@variants Button: .hello;\n@variants Other: .hello;\n.hello { @:recipes.paint; }\n.hello {}";
     let ts = r#"import { styles as s, cssVars as vars, type Variants as V } from './a.xcss';
 import { cssVars as other } from './b.xcss';
 /* 😀 */ s.hello; vars.buttonWidth; vars["gap"]; other.buttonWidth;
@@ -34,11 +34,7 @@ function shadow() { const s = { hello: '' }; s.hello; }
 vars.unknown;"#;
     service.set_file(id("a.xcss"), 1, css.into()).unwrap();
     service
-        .set_file(
-            id("b.xcss"),
-            1,
-            "@vars { @provided --button-width: length; }".into(),
-        )
+        .set_file(id("b.xcss"), 1, "@vars { --button-width: length; }".into())
         .unwrap();
     service
         .set_file(

@@ -6,14 +6,14 @@ use tsrs_checker::{Checker, LiteralValue, SignatureKind, Type, TypeFlags};
 use tsrs_compiler::{Context, Program};
 use tsrs_core::P;
 use xcss_analysis::{
-    AnalysisSnapshot, DIMENSION_UNITS, ProvidedVariable, VALUE_KINDS, ValueType, infer_type,
+    AnalysisSnapshot, DIMENSION_UNITS, VALUE_KINDS, ValueType, VariableContract, infer_type,
 };
 use xcss_source::{Diagnostic, FileId, TextRange};
 
 use crate::Project;
 use crate::diagnostics::{
-    contextual_groups, node_range, project_file, provided_member_error, string_type, styles_module,
-    stylesheet,
+    contextual_groups, node_range, project_file, string_type, styles_module, stylesheet,
+    variable_member_error,
 };
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -26,6 +26,7 @@ pub struct ClassOrigin {
 
 #[derive(Default)]
 pub struct ClassUsagePlan {
+    pub injected_variables: BTreeSet<(FileId, String)>,
     pub sites: BTreeMap<FileId, Vec<ClassSite>>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -77,12 +78,25 @@ pub(crate) fn check(
     project: &Project,
     snapshot: &AnalysisSnapshot,
 ) -> ClassUsagePlan {
-    let variables = snapshot
+    let variables: BTreeMap<&str, Vec<(&FileId, &VariableContract)>> = snapshot
         .files()
-        .filter_map(|file| snapshot.module_interface(file))
-        .flat_map(|interface| interface.provided_variables.values())
-        .map(|variable| (variable.scoped_name.as_str(), variable))
-        .collect();
+        .flat_map(|file| {
+            snapshot
+                .module_interface(file)
+                .into_iter()
+                .flat_map(move |interface| {
+                    interface
+                        .variables
+                        .values()
+                        .map(move |variable| (file, variable))
+                })
+        })
+        .fold(BTreeMap::new(), |mut map, (file, variable)| {
+            map.entry(variable.scoped_name.as_str())
+                .or_default()
+                .push((file, variable));
+            map
+        });
     let contracts = program
         .get_source_file(CONTRACT_PATH)
         .map(|file| {
@@ -100,6 +114,7 @@ pub(crate) fn check(
         })
         .unwrap_or_default();
     let mut diagnostics = Vec::new();
+    let mut injected = BTreeSet::new();
     let mut sites = BTreeMap::new();
     let mut component_calls = Vec::new();
     for &file in program.source_files() {
@@ -131,7 +146,10 @@ pub(crate) fn check(
             continue;
         };
         let mut checker = program.get_type_checker_for_file_exclusive(&context, file);
+        let imports = imported_modules(&mut checker, snapshot, file.as_node());
         let mut check = Check {
+            imports,
+            injected: &mut injected,
             file,
             id: &id,
             variables: &variables,
@@ -144,13 +162,20 @@ pub(crate) fn check(
         // TS may suppress semantic diagnostics for JavaScript files with checkJs off.
         check.visit(&mut checker, file.as_node(), javascript.then_some(snapshot));
     }
-    ClassUsagePlan { sites, diagnostics }
+    diagnostics.extend(snapshot.variable_diagnostics(&injected));
+    ClassUsagePlan {
+        sites,
+        diagnostics,
+        injected_variables: injected,
+    }
 }
 
 struct Check<'a> {
     file: P<SourceFile>,
     id: &'a FileId,
-    variables: &'a BTreeMap<&'a str, &'a ProvidedVariable>,
+    variables: &'a BTreeMap<&'a str, Vec<(&'a FileId, &'a VariableContract)>>,
+    imports: BTreeSet<FileId>,
+    injected: &'a mut BTreeSet<(FileId, String)>,
     contracts: &'a BTreeMap<String, P<Node>>,
     diagnostics: &'a mut Vec<Diagnostic>,
     snapshot: &'a AnalysisSnapshot,
@@ -578,7 +603,7 @@ impl Check<'_> {
         javascript: Option<&AnalysisSnapshot>,
     ) {
         if let Some(snapshot) = javascript
-            && let Some(error) = provided_member_error(checker, snapshot, self.file, self.id, node)
+            && let Some(error) = variable_member_error(checker, snapshot, self.file, self.id, node)
         {
             self.diagnostics.push(error);
         }
@@ -1151,7 +1176,7 @@ impl Check<'_> {
                         let name = property.as_property_assignment().name();
                         if name.kind() == Kind::ComputedPropertyName {
                             let key = name.as_computed_property_name().expression();
-                            if provided_member_error(
+                            if variable_member_error(
                                 checker,
                                 self.snapshot,
                                 self.file,
@@ -1208,36 +1233,58 @@ impl Check<'_> {
             }
             for &property in checker.get_properties_of_type_exported(ty) {
                 let key = property.name();
-                let Some(variable) = self.variables.get(key) else {
+                if !key.starts_with("--") {
                     self.diagnostics.push(Diagnostic::error(
                         "XC-007",
                         self.id,
                         range,
-                        message![
-                            Part::single_quote(key),
-                            " is not an exported XCSS provided variable."
-                        ],
+                        "xVars keys must be CSS custom-property names.",
                     ));
                     continue;
-                };
-                let ValueType::Named(kind) = &variable.value_type else {
-                    continue;
-                };
+                }
                 let (actual, value_range) = self.property_value(checker, property, range);
-                let expected = checker.get_type_from_type_node(self.contracts[kind]);
-                if !accepts(checker, &variable.value_type, expected, actual) {
-                    self.diagnostics.push(Diagnostic::error(
-                        "XC-008",
-                        self.id,
-                        value_range,
-                        message![
-                            "Value for ",
-                            Part::single_quote(key),
-                            " must be a CSS ",
-                            Part::value_type(&variable.value_type),
-                            "."
-                        ],
-                    ));
+                let Some(variables) = self.variables.get(key) else {
+                    continue;
+                };
+                for (module, variable) in variables
+                    .iter()
+                    .filter(|(module, _)| self.imports.contains(*module))
+                {
+                    self.injected.insert(((*module).clone(), key.into()));
+                    let members = match &variable.value_type {
+                        ValueType::Unknown => continue,
+                        ValueType::Union(m) => m.clone(),
+                        ty => vec![ty.clone()],
+                    };
+                    let actual = constraint(checker, actual);
+                    let valid = alternatives(&actual).iter().all(|&actual| {
+                        members.iter().any(|ty| {
+                            let ValueType::Named(kind) = ty else {
+                                return false;
+                            };
+                            let expected = checker.get_type_from_type_node(self.contracts[kind]);
+                            accepts(checker, ty, expected, actual)
+                        })
+                    });
+                    if !valid {
+                        let mut diagnostic = Diagnostic::error(
+                            if variable.scoped { "XC-008" } else { "XC-510" },
+                            self.id,
+                            value_range,
+                            message![
+                                "Value for ",
+                                Part::single_quote(key),
+                                " must be a CSS ",
+                                Part::value_type(&variable.value_type),
+                                "."
+                            ],
+                        );
+                        if !variable.scoped {
+                            diagnostic.severity = xcss_source::Severity::Warning;
+                        }
+                        diagnostic.related.push(variable.location.clone());
+                        self.diagnostics.push(diagnostic);
+                    }
                 }
             }
         }
@@ -1276,7 +1323,7 @@ impl Check<'_> {
             range,
             xcss_source::diagnostic_message![
                 xcss_source::DiagnosticPart::code("xVars"),
-                " requires a map with statically known provided variable keys."
+                " requires a map with statically known custom-property keys."
             ],
         ));
     }
@@ -1387,4 +1434,27 @@ fn collect_returns(node: P<Node>, out: &mut Vec<P<Node>>) {
         }
         false
     });
+}
+
+fn imported_modules(
+    checker: &mut Checker,
+    snapshot: &AnalysisSnapshot,
+    node: P<Node>,
+) -> BTreeSet<FileId> {
+    let mut modules = BTreeSet::new();
+    if node.kind() == Kind::ImportDeclaration {
+        let specifier = node.as_import_declaration().module_specifier();
+        if let Some(symbol) = checker.get_symbol_at_location_exported(specifier) {
+            for &declaration in symbol.declarations() {
+                if let Some(module) = stylesheet(snapshot, declaration) {
+                    modules.insert(module);
+                }
+            }
+        }
+    }
+    node.for_each_child(&mut |child| {
+        modules.extend(imported_modules(checker, snapshot, child));
+        false
+    });
+    modules
 }

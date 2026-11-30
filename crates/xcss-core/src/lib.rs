@@ -1,11 +1,11 @@
 //! Public compilation facade. All language semantics live in the engine crates.
 use std::sync::Arc;
 pub use xcss_analysis::{
-    AnalysisHost, AnalysisSnapshot, ModuleInterface, ProvidedVariable, UpdateError,
+    AnalysisHost, AnalysisSnapshot, ModuleInterface, UpdateError, VariableContract,
 };
 pub use xcss_codegen::{
     GenerateOptions, GeneratedModule, GeneratedProject, GeneratedUtilities, GeneratedUtilityRule,
-    generate, merge_utilities, project_names,
+    generate, generate_globals, merge_utilities, project_names,
 };
 pub use xcss_source::{Diagnostic, FileId, Location, Severity, SourceFile, TextRange};
 

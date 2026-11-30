@@ -79,7 +79,7 @@ pub fn project_names(
             && let Ok(result) = sheet.to_css(PrinterOptions::default())
         {
             for name in result.exports.unwrap_or_default().keys() {
-                if lower.globals.contains_key(name) {
+                if file.is_global() || lower.globals.contains_key(name) {
                     continue;
                 }
                 let ns = if snapshot.symbols().iter().any(|s| {

@@ -206,6 +206,7 @@ impl Compiler {
     }
     #[napi]
     pub fn clear_class_usage(&mut self) {
+        self.assets.injected_variables.clear();
         self.assets.planned_names = None;
         self.override_uses.clear();
     }
@@ -251,6 +252,7 @@ impl Compiler {
                 converted
             })
             .collect();
+        self.assets.injected_variables = plan.injected_variables;
         let mut sites = Vec::new();
         for (id, entries) in plan.sites {
             for entry in entries {
@@ -359,6 +361,7 @@ impl Compiler {
                 &GenerateOptions {
                     planned_names: self.assets.planned_names.clone(),
                     override_uses: self.override_uses.clone(),
+                    injected_variables: self.assets.injected_variables.clone(),
                     asset_resolutions: self.assets.asset_resolutions.clone(),
                     ..GenerateOptions::default()
                 },
@@ -396,6 +399,30 @@ impl Compiler {
         }
     }
     #[napi]
+    pub fn compile_globals(&mut self) -> NativeCompilation {
+        let snapshot = self.host.snapshot();
+        let result = xcss_core::generate_globals(&snapshot, &self.assets, None).map(|module| {
+            GeneratedProject {
+                entry: FileId("__xcss_globals__.css".into()),
+                modules: module.into_iter().collect(),
+                utilities: None,
+                diagnostics: snapshot
+                    .diagnostics()
+                    .iter()
+                    .filter(|d| d.location.file.is_global() && d.severity == Severity::Warning)
+                    .cloned()
+                    .chain(
+                        snapshot
+                            .variable_diagnostics(&self.assets.injected_variables)
+                            .into_iter()
+                            .filter(|d| d.location.file.is_global()),
+                    )
+                    .collect(),
+            }
+        });
+        convert_compilation(result, &snapshot)
+    }
+    #[napi]
     pub fn compile(
         &mut self,
         entry: String,
@@ -412,6 +439,7 @@ impl Compiler {
             &snapshot,
             &FileId(entry),
             &GenerateOptions {
+                injected_variables: self.assets.injected_variables.clone(),
                 asset_resolutions: self.assets.asset_resolutions.clone(),
                 planned_names: self.assets.planned_names.clone(),
                 override_uses: self.override_uses.clone(),
@@ -420,51 +448,7 @@ impl Compiler {
                 ..GenerateOptions::default()
             },
         );
-        let (success, artifacts, diagnostics, utilities) = match result {
-            Ok(GeneratedProject {
-                modules,
-                diagnostics,
-                utilities,
-                ..
-            }) => (
-                true,
-                modules
-                    .into_iter()
-                    .map(|m| NativeArtifact {
-                        module_id: m.module_id.0,
-                        css: m.css,
-                        source_map: m.source_map,
-                        classes: StringMap(m.classes),
-                        overrides: NestedStringMap(m.overrides),
-                        custom_properties: StringMap(m.custom_properties),
-                        css_vars: StringMap(m.css_vars),
-                        stylesheet_dependencies: m
-                            .stylesheet_dependencies
-                            .into_iter()
-                            .map(|s| s.0)
-                            .collect(),
-                        native_imports: m.native_imports,
-                        source_dependencies: m
-                            .source_dependencies
-                            .into_iter()
-                            .map(|s| s.0)
-                            .collect(),
-                    })
-                    .collect(),
-                diagnostics,
-                utilities.map(convert_utilities),
-            ),
-            Err(diagnostics) => (false, Vec::new(), diagnostics, None),
-        };
-        NativeCompilation {
-            success,
-            artifacts,
-            utilities,
-            diagnostics: diagnostics
-                .into_iter()
-                .map(|d| convert_diagnostic(d, &snapshot))
-                .collect(),
-        }
+        convert_compilation(result, &snapshot)
     }
 }
 fn convert_utilities(mut u: xcss_core::GeneratedUtilities) -> NativeUtilities {
@@ -526,3 +510,51 @@ fn convert_diagnostic(d: Diagnostic, snapshot: &xcss_core::AnalysisSnapshot) -> 
 }
 
 pub mod formatting;
+
+fn convert_compilation(
+    result: Result<GeneratedProject, Vec<Diagnostic>>,
+    snapshot: &xcss_core::AnalysisSnapshot,
+) -> NativeCompilation {
+    let (success, artifacts, diagnostics, utilities) = match result {
+        Ok(GeneratedProject {
+            modules,
+            diagnostics,
+            utilities,
+            ..
+        }) => (
+            true,
+            modules
+                .into_iter()
+                .map(|m| NativeArtifact {
+                    module_id: m.module_id.0,
+                    css: m.css,
+                    source_map: m.source_map,
+                    classes: StringMap(m.classes),
+                    overrides: NestedStringMap(m.overrides),
+                    custom_properties: StringMap(m.custom_properties),
+                    css_vars: StringMap(m.css_vars),
+                    stylesheet_dependencies: m
+                        .stylesheet_dependencies
+                        .into_iter()
+                        .map(|s| s.0)
+                        .collect(),
+                    native_imports: m.native_imports,
+                    source_dependencies: m.source_dependencies.into_iter().map(|s| s.0).collect(),
+                })
+                .collect(),
+            diagnostics,
+            utilities.map(convert_utilities),
+        ),
+        Err(diagnostics) => (false, Vec::new(), diagnostics, None),
+    };
+    NativeCompilation {
+        success,
+        artifacts,
+        utilities,
+        diagnostics: diagnostics
+            .into_iter()
+            .filter(|d| d.severity != Severity::Warning || !snapshot.warning_suppressed(d))
+            .map(|d| convert_diagnostic(d, snapshot))
+            .collect(),
+    }
+}

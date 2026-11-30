@@ -4,7 +4,7 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("XC-002", "XC-002", "Unknown XCSS variant group"),
     ("XC-003", "XC-003", "Invalid XCSS variant value"),
     ("XC-004", "XC-004", "Unresolved XCSS module"),
-    ("XC-006", "XC-006", "Unknown provided variable export"),
+    ("XC-006", "XC-006", "Unknown variable export"),
     ("XC-007", "XC-007", "Unknown xVars key"),
     ("XC-008", "XC-008", "Invalid xVars value"),
     ("XC-009", "XC-009", "Invalid xClass value"),
@@ -12,6 +12,11 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("XC-011", "XC-011", "Untraceable override input"),
     ("XC-012", "XC-012", "Repeated specificity override"),
     ("XC-013", "XC-013", "Unsupported override invocation"),
+    ("XC-506", "XC-506", "Undeclared variable"),
+    ("XC-507", "XC-507", "Non-global root variable"),
+    ("XC-508", "XC-508", "Unknown variable type"),
+    ("XC-509", "XC-509", "Conflicting variable types"),
+    ("XC-510", "XC-510", "Invalid inferred variable value"),
     ("binding.ambiguous-function", "XC-216", "Ambiguous function"),
     (
         "binding.ambiguous-injection",
@@ -89,14 +94,9 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "Invalid parameter declaration",
     ),
     (
-        "syntax.provided-member",
-        "XC-120",
-        "Invalid provided variable member",
-    ),
-    (
-        "syntax.provided-placement",
-        "XC-121",
-        "Invalid provided variable placement",
+        "syntax.removed-provided",
+        "XC-124",
+        "Removed @provided syntax",
     ),
     ("syntax.sass", "XC-108", "Unsupported Sass syntax"),
     ("syntax.unclosed-comment", "XC-109", "Unclosed comment"),
@@ -152,11 +152,6 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "XC-308",
         "Invalid property initial value",
     ),
-    (
-        "type.provided-untyped",
-        "XC-312",
-        "Provided variable requires a type",
-    ),
     ("type.return-mismatch", "XC-313", "Return type mismatch"),
     (
         "type.transition-group",
@@ -184,7 +179,7 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     (
         "vars.duplicate-export",
         "XC-404",
-        "Duplicate provided variable export",
+        "Duplicate variable export",
     ),
 ];
 

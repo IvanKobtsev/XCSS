@@ -51,7 +51,7 @@ fn css_names_directives_and_opaque_regions_are_not_unknown() {
 @view-transition {} @position-try --x {} @custom-media --small (width < 1px);
 @charset "utf-8"; @namespace svg "x"; @document url(x) {} @-moz-document url(x) {}
 @m\65 dia screen {} @\73 upports(display: grid) {}
-@vars { --x: number = 1; @provided --y: number = 2; }
+@vars { --x: number = 1; --y: number = 2; }
 @injection paint { @content; } @util .util { color: red; }
 @function value(): number => 1; @variants V: .a; @:paint;
 @raw { @bogus; // @xcss-ignore xc-505

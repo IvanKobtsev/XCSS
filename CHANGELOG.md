@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Breaking: remove `@provided`; `cssVars` now exports every non-global variable used or declared in the module. `@vars` names remain suffixed and other names stay unchanged.
+- Automatically include `*.global.xcss` files before module CSS, preserving global class and keyframe names. Root custom properties in these files establish project-wide variables.
+- Infer undeclared variable contracts from CSS use sites, support module-wide `(--name as type)` annotations, and add suppressible variable warnings XC-506 through XC-510. Recognize `xVars` injections from any importing TSX file.
+
 - Add suppressible XC-505 warnings for unknown CSS and XCSS at-rule names in checker output. Language-service API v9 adds `warnings` to combine class and at-rule warnings; `classWarnings` remains class-only. Compilation is unchanged.
 
 - Add standalone `// @xcss-ignore xc-303, xc-302` comments to suppress listed checker errors and warnings on the next physical line of an `.xcss` file. Assign stable warning codes XC-500 through XC-504, expose CSS suppression metadata to hosts, and print warning codes in the CLI. Compiler validation is unchanged.
