@@ -202,8 +202,35 @@ can have multiple definitions.
 `completion(uri, position)` returns `{ label, kind, range, newText }` entries
 for supported stylesheet and TypeScript contexts. Apply each edit to its
 original UTF-16 range. The kinds are `class`, `variantGroup`, `variantMember`,
-`function`, `util`, `injection`, and `variable`. Dot access offers valid TypeScript identifiers, and bracket
-access also offers names that need quoting.
+`function`, `util`, `injection`, `variable`, `constant`, and `parameter`.
+Dot access offers valid TypeScript identifiers, and bracket access also offers
+names that need quoting.
+
+### Constant and parameter completion (additive, API v9)
+
+In stylesheets, typing `$` or a partial `$name` in a supported value expression
+offers all visible constants and callable parameters. Items have kind `constant`
+or `parameter`, and labels retain the `$` sigil. Names are deduplicated and sorted;
+the typed prefix and inferred types do not filter candidates. The edit replaces
+the whole reference, including the sigil and any suffix after the cursor, with
+`$` followed by the CSS-escaped identifier. Lone `$` and unfinished expressions
+are supported, with original zero-based UTF-16 ranges.
+
+Candidates follow lexical binding: constants are visible after their initializer,
+through enclosing scopes, and only in their own file (including global files).
+Callable bodies can use their parameters and definition-site constants; supplied
+content uses caller scope. A parameter default offers only earlier parameters
+and visible enclosing constants, excluding itself and later parameters. No new
+constant import/export behavior is introduced.
+
+Contexts include declaration values, initializers, defaults, call arguments,
+function bodies, and supported at-rule conditions. Empty value positions and
+empty call arguments require an explicit `$` before suggestions appear.
+Declaration names, parameter declarations, annotations, selectors, property
+names, import paths, comments, strings, raw content, and URLs are excluded.
+CrossBreeze and other hosts must request completion on `$` and handle both new
+kinds; the API shape and version remain unchanged. This does not add call
+signature help, argument-value suggestions, or TypeScript exports.
 
 ### Variable completion (additive, API v9)
 

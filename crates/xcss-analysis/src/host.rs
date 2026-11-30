@@ -293,6 +293,54 @@ impl AnalysisSnapshot {
         names.into_iter().filter(|name| name.len() > 2).collect()
     }
 
+    /// Constants and parameters visible at a reference using lexical binding rules.
+    /// Defaults may use earlier parameters, but not themselves or later parameters.
+    pub fn visible_lexical_symbols(
+        &self,
+        file: &FileId,
+        range: TextRange,
+    ) -> Vec<(String, SymbolId)> {
+        if self
+            .syntax(file)
+            .is_some_and(|parse| is_transition_property_name(parse, range))
+        {
+            return Vec::new();
+        }
+        let Some(scope) = self.0.scope_at(file, range) else {
+            return Vec::new();
+        };
+        let default_parameter = self.syntax(file).and_then(|parse| {
+            parse
+                .tree
+                .descendants()
+                .filter_map(|node| parse.injection(node))
+                .flat_map(|callable| callable.parameters)
+                .find(|parameter| {
+                    parameter.default.is_some_and(|text| {
+                        let start = text.as_ptr() as usize - parse.source.text().as_ptr() as usize;
+                        start <= range.start && range.end <= start + text.len()
+                    })
+                })
+                .map(|parameter| parameter.range.start)
+        });
+        let mut names = BTreeMap::new();
+        for symbol in self.symbols().iter().filter(|symbol| {
+            symbol.location.file == *file
+                && matches!(symbol.kind, SymbolKind::Constant | SymbolKind::Parameter)
+        }) {
+            if let Some(id) = self.0.lexical_at(scope, &symbol.name, range.start) {
+                let resolved = &self.0.symbols[id.0];
+                if resolved.kind == SymbolKind::Parameter
+                    && default_parameter.is_some_and(|start| resolved.location.range.start >= start)
+                {
+                    continue;
+                }
+                names.insert(resolved.name.clone(), id);
+            }
+        }
+        names.into_iter().collect()
+    }
+
     /// Callable names using the same precedence as call resolution.
     pub fn visible_callables(&self, file: &FileId) -> Vec<(String, SymbolId)> {
         let mut names = BTreeMap::new();

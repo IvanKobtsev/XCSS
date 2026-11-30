@@ -35,6 +35,7 @@ struct Database {
     diagnostics: Vec<Diagnostic>,
     symbols: Vec<Symbol>,
     scopes: Vec<Scope>,
+    node_scopes: BTreeMap<(FileId, usize), ScopeId>,
     references: Vec<Reference>,
     signatures: BTreeMap<SymbolId, InjectionSignature>,
     expressions: Vec<Expression>,
@@ -69,6 +70,18 @@ struct Collected {
 }
 
 impl Database {
+    fn scope_at(&self, file: &FileId, range: TextRange) -> Option<ScopeId> {
+        self.node_scopes
+            .iter()
+            .filter(|((f, start), scope)| {
+                f == file
+                    && *start <= range.start
+                    && self.scopes[scope.0].location.range.end >= range.end
+            })
+            .max_by_key(|((_, start), _)| *start)
+            .map(|(_, scope)| *scope)
+    }
+
     fn callable(&self, file: &FileId, name: &str) -> Option<SymbolId> {
         self.local(file, name, SymbolKind::Util)
             .or_else(|| self.local(file, name, SymbolKind::Injection))
@@ -211,6 +224,7 @@ fn analyze(
             &[],
         );
     }
+    db.node_scopes = std::mem::take(&mut collected.scopes);
     let mut named = BTreeMap::<(FileId, String), Option<SymbolId>>::new();
     let mut namespaces = BTreeMap::<(FileId, String), Option<FileId>>::new();
     for import in &collected.imports {
@@ -315,7 +329,7 @@ fn analyze(
         }
     }
     for parse in &parsed {
-        analyze_references(&mut db, &collected, parse);
+        analyze_references(&mut db, parse);
     }
 
     let mut edges = Vec::new();
@@ -928,7 +942,7 @@ fn validate_call(db: &mut Database, call: &Call, target: SymbolId) {
         );
     }
 }
-fn analyze_references(db: &mut Database, state: &Collected, parse: &ParseResult) {
+fn analyze_references(db: &mut Database, parse: &ParseResult) {
     let file = &parse.source.id;
     for node in parse.tree.descendants() {
         let Some(declaration) = parse.declaration(node) else {
@@ -1021,16 +1035,7 @@ fn analyze_references(db: &mut Database, state: &Collected, parse: &ParseResult)
         {
             continue;
         }
-        let scope = state
-            .scopes
-            .iter()
-            .filter(|((f, start), scope)| {
-                f == file
-                    && *start <= range.start
-                    && db.scopes[scope.0].location.range.end >= range.end
-            })
-            .max_by_key(|((_, start), _)| *start)
-            .map(|(_, scope)| *scope);
+        let scope = db.scope_at(file, range);
         let target = if name.starts_with('$') {
             scope.and_then(|scope| db.lexical_at(scope, &name, range.start))
         } else {

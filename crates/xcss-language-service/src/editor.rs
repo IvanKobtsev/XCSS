@@ -402,19 +402,43 @@ impl ServiceSnapshot {
         offset: usize,
     ) -> Option<Vec<xcss_typescript::Completion>> {
         let parse = self.0.syntax(file)?;
-        if let Some(range) = variable_completion_range(parse, offset) {
-            return Some(
-                self.0
-                    .visible_variables(file, range)
-                    .into_iter()
-                    .map(|name| xcss_typescript::Completion {
-                        new_text: css_identifier(&name),
-                        label: name,
-                        kind: "variable",
-                        range,
-                    })
-                    .collect(),
-            );
+        match value_completion(parse, offset) {
+            Some(ValueCompletion::Lexical(range)) => {
+                return Some(
+                    self.0
+                        .visible_lexical_symbols(file, range)
+                        .into_iter()
+                        .filter_map(|(name, id)| {
+                            let symbol = self.0.symbol(id)?;
+                            Some(xcss_typescript::Completion {
+                                new_text: format!("${}", css_identifier(name.strip_prefix('$')?)),
+                                label: name,
+                                kind: if symbol.kind == SymbolKind::Constant {
+                                    "constant"
+                                } else {
+                                    "parameter"
+                                },
+                                range,
+                            })
+                        })
+                        .collect(),
+                );
+            }
+            Some(ValueCompletion::Variable(range)) => {
+                return Some(
+                    self.0
+                        .visible_variables(file, range)
+                        .into_iter()
+                        .map(|name| xcss_typescript::Completion {
+                            new_text: css_identifier(&name),
+                            label: name,
+                            kind: "variable",
+                            range,
+                        })
+                        .collect(),
+                );
+            }
+            None => {}
         }
         if let Some(start) = parse.source.text().get(..offset)?.rfind("@:") {
             let prefix = &parse.source.text()[start + 2..offset];
@@ -552,9 +576,14 @@ impl ServiceSnapshot {
     }
 }
 
-/// Inspect tokens inside a parsed value root so unfinished var() calls and
-/// empty arguments work without treating declarations or selectors as values.
-fn variable_completion_range(parse: &xcss_syntax::ParseResult, offset: usize) -> Option<TextRange> {
+enum ValueCompletion {
+    Variable(TextRange),
+    Lexical(TextRange),
+}
+
+/// Inspect tokens inside a parsed value root so partial references and unfinished
+/// var() calls work without treating declarations or selectors as values.
+fn value_completion(parse: &xcss_syntax::ParseResult, offset: usize) -> Option<ValueCompletion> {
     use xcss_syntax::ast::ValueKind;
 
     if parse.tokens.iter().any(|token| {
@@ -592,7 +621,28 @@ fn variable_completion_range(parse: &xcss_syntax::ParseResult, offset: usize) ->
                 && token.range.start <= offset
                 && offset <= token.range.end
         });
-        let range = current.map_or(TextRange::new(offset, offset), |token| token.range);
+        let lexical = tokens.iter().enumerate().find_map(|(index, token)| {
+            if parse.slice(token.range) != "$" || offset < token.range.end {
+                return None;
+            }
+            if index
+                .checked_sub(1)
+                .and_then(|prior| tokens.get(prior))
+                .is_some_and(|prior| {
+                    prior.range.end == token.range.start
+                        && (prior.kind == TokenKind::Word || parse.slice(prior.range) == "$")
+                })
+            {
+                return None;
+            }
+            let end = tokens
+                .get(index + 1)
+                .filter(|next| next.kind == TokenKind::Word && next.range.start == token.range.end)
+                .map_or(token.range.end, |next| next.range.end);
+            (offset <= end).then_some(TextRange::new(token.range.start, end))
+        });
+        let range = lexical
+            .unwrap_or_else(|| current.map_or(TextRange::new(offset, offset), |token| token.range));
         if tokens
             .iter()
             .find(|token| token.range.start >= range.end)
@@ -643,6 +693,9 @@ fn variable_completion_range(parse: &xcss_syntax::ParseResult, offset: usize) ->
         }) {
             continue;
         }
+        if lexical.is_some() {
+            return Some(ValueCompletion::Lexical(range));
+        }
         let bare = current.is_some_and(|token| {
             parse.slice(token.range).starts_with("--") && offset >= token.range.start + 2
         });
@@ -655,7 +708,7 @@ fn variable_completion_range(parse: &xcss_syntax::ParseResult, offset: usize) ->
                 .find(|token| token.range.start >= offset)
                 .is_none_or(|token| matches!(parse.slice(token.range), "," | ")"));
         if bare || first_var_argument && empty_slot {
-            return Some(range);
+            return Some(ValueCompletion::Variable(range));
         }
     }
     None

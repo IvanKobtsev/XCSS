@@ -2,6 +2,24 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { LanguageService, languageServiceCapabilities } from '../index.js'
 
+test('constant and parameter completions preserve sigils, kinds and UTF-16 edits', () => {
+  const service = new LanguageService()
+  const source = '$base = 1px; @injection paint($amount: length) { /* 😀 */ width: calc($prefix + 1px); }'
+  service.setFile('a.xcss', 1, source)
+  const character = source.indexOf('$prefix')
+  const position = { line: 0, character: character + 3 }
+  const range = { start: { line: 0, character }, end: { line: 0, character: character + 7 } }
+  assert.deepEqual(service.completion('a.xcss', position), [
+    { label: '$amount', kind: 'parameter', newText: '$amount', range },
+    { label: '$base', kind: 'constant', newText: '$base', range },
+  ])
+  service.setFile('a.xcss', 2, source.replace('$base', '$next'))
+  assert.deepEqual(service.completion('a.xcss', position).map(item => item.label), ['$amount', '$next'])
+  service.setFile('a.xcss', 3, '$base = 1px; @function f($first: length, $current: length = $, $later: length = 1px) => $first;')
+  const defaults = service.completion('a.xcss', { line: 0, character: '$base = 1px; @function f($first: length, $current: length = $'.length })
+  assert.deepEqual(defaults.map(item => [item.label, item.kind]), [['$base', 'constant'], ['$first', 'parameter']])
+})
+
 test('variable completions carry authored CSS names and exported TypeScript keys', () => {
   const service = new LanguageService()
   const css = '@vars { --gap = 1px; } .a { /* 😀 */ color: var(--pre, red); width: --external; }'
