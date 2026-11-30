@@ -2,6 +2,184 @@ use xcss_language_service::LanguageService;
 use xcss_source::FileId;
 
 #[test]
+fn constants_and_callable_parameters_warn_by_bound_declaration() {
+    let mut service = LanguageService::new();
+    let file = FileId("a.xcss".into());
+    let source = r#"$unused = 1px;
+$used = 2px;
+$default = 3px;
+$initializer = 4px;
+$unread = $initializer;
+@function scale($size: length, $extra: length = $default): length => $size;
+@injection paint($size: length, $earlier: length, $later: length = $earlier) {
+    $local = $used;
+    .nested { width: $local; }
+}
+@util gap($size: length) { margin: $size; }
+.a { @:paint(1px, 2px); width: @:scale(1px); }
+"#;
+    service.set_file(file.clone(), 1, source.into()).unwrap();
+    let snapshot = service.snapshot();
+    assert!(
+        snapshot.diagnostics(&file).is_empty(),
+        "{:?}",
+        snapshot.diagnostics(&file)
+    );
+    let warnings = snapshot.warnings(&file);
+    assert_eq!(
+        warnings
+            .iter()
+            .map(|w| (w.code, w.category, w.message.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "XC-512",
+                "unused-constant",
+                "Constant '$unused' is unused in this module."
+            ),
+            (
+                "XC-512",
+                "unused-constant",
+                "Constant '$unread' is unused in this module."
+            ),
+            (
+                "XC-513",
+                "unused-parameter",
+                "Parameter '$extra' is unused in this callable."
+            ),
+            (
+                "XC-513",
+                "unused-parameter",
+                "Parameter '$size' is unused in this callable."
+            ),
+            (
+                "XC-513",
+                "unused-parameter",
+                "Parameter '$later' is unused in this callable."
+            ),
+        ]
+    );
+    assert!(snapshot.class_warnings(&file).is_empty());
+}
+
+#[test]
+fn constant_and_parameter_reads_are_lexical_even_in_global_files() {
+    let mut service = LanguageService::new();
+    let file = FileId("a.global.xcss".into());
+    service
+        .set_file(
+            file.clone(),
+            1,
+            r#"
+$outside = 1px;
+.a { $same = 2px; width: $same; }
+.b { $same = 3px; }
+@function used($same: length): length => $same;
+@function unused($same: length): length => 1px;
+@injection uncalled($read: length) { width: $read; }
+@util uncalled-util($unused: length) { height: 1px; }
+"#
+            .into(),
+        )
+        .unwrap();
+    service
+        .set_file(FileId("b.xcss".into()), 1, ".b { width: $outside; }".into())
+        .unwrap();
+    let snapshot = service.snapshot();
+    assert!(
+        snapshot.diagnostics(&file).is_empty(),
+        "{:?}",
+        snapshot.diagnostics(&file)
+    );
+    let warnings = snapshot.warnings(&file);
+    assert_eq!(warnings.len(), 4, "{warnings:?}");
+    assert_eq!(
+        warnings[0].message,
+        "Constant '$outside' is unused in this module."
+    );
+    assert_eq!(
+        warnings[1].message,
+        "Constant '$same' is unused in this module."
+    );
+    assert_eq!(warnings[1].range.start.line, 3);
+    assert_eq!(
+        warnings[2].message,
+        "Parameter '$same' is unused in this callable."
+    );
+    assert_eq!(warnings[2].range.start.line, 5);
+    assert_eq!(
+        warnings[3].message,
+        "Parameter '$unused' is unused in this callable."
+    );
+}
+
+#[test]
+fn constant_and_parameter_warnings_preserve_names_and_ignore_opaque_text() {
+    let mut service = LanguageService::new();
+    let file = FileId("a.xcss".into());
+    service
+        .set_file(
+            file.clone(),
+            1,
+            r#"/* 😀 */ $s\69 ze = 1px;
+@injection paint($r\61 w: length) {
+    content: "$size $raw";
+    /* width: $size; */ // width: $raw;
+    @raw { width: $size; height: $raw; $opaque = 1px; }
+}
+"#
+            .into(),
+        )
+        .unwrap();
+    let warnings = service.snapshot().warnings(&file);
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert_eq!(
+        warnings[0].message,
+        r#"Constant '$s\69 ze' is unused in this module."#
+    );
+    assert_eq!(warnings[0].range.start.character, 9);
+    assert_eq!(warnings[0].range.end.character, 17);
+    assert_eq!(
+        warnings[1].message,
+        r#"Parameter '$r\61 w' is unused in this callable."#
+    );
+    assert_eq!(warnings[1].range.start.line, 1);
+    assert_eq!(warnings[1].range.start.character, 17);
+    assert_eq!(warnings[1].range.end.character, 24);
+}
+
+#[test]
+fn constant_and_parameter_warnings_support_suppression_and_revision_updates() {
+    for newline in ["\n", "\r\n"] {
+        let mut service = LanguageService::new();
+        let file = FileId("a.xcss".into());
+        let source = "// @xcss-ignore xc-512\n$hidden = 1px;\n$visible = 2px;\n@injection paint(\n// @xcss-ignore xc-513\n$ignored: length,\n$parameter: length\n) { BODY }".replace('\n', newline);
+        service
+            .set_file(file.clone(), 1, source.replace("BODY", ""))
+            .unwrap();
+        let old = service.snapshot();
+        let warnings = old.warnings(&file);
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert_eq!(warnings[0].code, "XC-512");
+        assert_eq!(warnings[1].code, "XC-513");
+        let read_source = source.replace("BODY", "width: $parameter;");
+        service
+            .set_file(
+                file.clone(),
+                2,
+                format!("{read_source}\n.a {{ width: $visible; }}"),
+            )
+            .unwrap();
+        assert!(service.snapshot().warnings(&file).is_empty());
+        assert_eq!(old.warnings(&file).len(), 2);
+        service
+            .set_file(file.clone(), 3, source.replace("BODY", ""))
+            .unwrap();
+        assert_eq!(service.snapshot().warnings(&file).len(), 2);
+    }
+}
+
+#[test]
 fn unused_variables_warn_at_every_declaration_in_source_order() {
     let mut service = LanguageService::new();
     let file = FileId("a.xcss".into());

@@ -7,6 +7,48 @@ use std::{
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[test]
+fn unused_constants_and_parameters_are_advisory_and_suppressible() {
+    let root = sandbox();
+    fs::write(root.join("a.xcss"), "$constant = 1px;\n// @xcss-ignore xc-512\n$hidden = 2px;\n@function size($unused: length): length => 1px;\n// @xcss-ignore xc-513\n@injection paint($ignored: length) { color: red; }\n").unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_xcss"))
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let check = run(&["check"]);
+    let stderr = String::from_utf8_lossy(&check.stderr);
+    assert!(check.status.success(), "{stderr}");
+    assert!(
+        stderr
+            .contains("a.xcss:1:1: Warning: XC-512 Constant '$constant' is unused in this module."),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "a.xcss:4:16: Warning: XC-513 Parameter '$unused' is unused in this callable."
+        ),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("XC-512").count(), 1, "{stderr}");
+    assert_eq!(stderr.matches("XC-513").count(), 1, "{stderr}");
+    let json = run(&["check", "--warning-inputs"]);
+    assert!(
+        json.status.success(),
+        "{}",
+        String::from_utf8_lossy(&json.stderr)
+    );
+    let inputs: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    let warnings = inputs[0]["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 2, "{inputs}");
+    assert_eq!(warnings[0]["code"], "XC-512");
+    assert_eq!(warnings[1]["code"], "XC-513");
+    assert_eq!(warnings[1]["range"]["start"]["character"], 15);
+    assert_eq!(warnings[1]["range"]["end"]["character"], 22);
+}
+
+#[test]
 fn unused_variable_warnings_are_advisory_suppressible_and_in_warning_inputs() {
     let root = sandbox();
     fs::write(

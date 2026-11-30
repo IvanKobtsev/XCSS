@@ -314,6 +314,8 @@ These warning codes are stable and never make a check fail:
 | XC-504 | Unused class |
 | XC-505 | Unknown at-rule |
 | XC-511 | Unused module variable |
+| XC-512 | Unused XCSS constant |
+| XC-513 | Unused XCSS parameter |
 
 XC-511 warns on each `@vars` or vanilla custom property declaration whose
 variable has no reads anywhere in the declaring module. Reads include shorthand
@@ -325,6 +327,16 @@ this does not check whether individual assignments are used. TypeScript exports,
 and `@raw` contents do not count. All `*.global.xcss` files are exempt. This
 warning is available without TypeScript configuration and can be suppressed with
 `// @xcss-ignore xc-511` immediately before a declaration.
+
+XC-512 warns on `$` constants without reads in their module. XC-513 warns on
+unused parameters declared by `@function`, `@injection` and `@util`. Reads bind
+to the specific declaration, so using a parameter in one callable does not mark
+a same-named parameter in another as used. References in defaults, initializers,
+nested rules and uncalled callables count; supplying an argument to a call does
+not count as reading the parameter. Comments, strings and `@raw` contents do not
+count. These warnings also apply in `*.global.xcss` files, where constants and
+parameters retain lexical scope. Suppress them with `// @xcss-ignore xc-512` or
+`// @xcss-ignore xc-513` immediately before the declaration's name line.
 
 For an intentional extension at-rule, suppress XC-505 on its starting line:
 

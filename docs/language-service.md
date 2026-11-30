@@ -3,7 +3,8 @@
 ## Combined checker warnings (API v9)
 
 `LanguageService.warnings(uri)` (Rust `ServiceSnapshot::warnings(file)`) returns
-class, unused variable and unknown at-rule warnings in source order. Each warning has
+class, unused variable/constant/parameter and unknown at-rule warnings in source
+order. Each warning has
 `code`, `category`, `message`, and its original zero-based UTF-16 `range`.
 Editor hosts should replace calls to `classWarnings` with `warnings` and display
 the results with warning severity. `classWarnings` remains available with its
@@ -27,6 +28,13 @@ do not count as reads. All `*.global.xcss` files are exempt. Any parsed read in
 the module counts, including in initializers and uncalled functions/injections;
 comments, strings and `@raw` contents remain opaque. The message is
 `Variable '--name' is unused in this module.`, preserving source spelling.
+
+XC-512 (`unused-constant`) and XC-513 (`unused-parameter`) identify unread XCSS
+constants and parameters on functions, injections and utilities. They use bound
+references, including defaults and uncalled callable bodies, and apply in global
+files too. Messages are `Constant '$name' is unused in this module.` and
+`Parameter '$name' is unused in this callable.` with source spelling and name-only
+ranges. They follow the same suppression and advisory behavior as XC-511.
 
 ## Checker suppression and warning codes
 

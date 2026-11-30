@@ -10,10 +10,39 @@ pub struct Warning {
 }
 
 impl ServiceSnapshot {
-    /// Class, variable and at-rule warnings, filtered by source-line suppression directives.
+    /// Advisory warnings, filtered by source-line suppression directives.
     pub fn warnings(&self, file: &FileId) -> Vec<Warning> {
         let mut warnings = self.class_warning_inputs(file);
         if let Some(parse) = self.0.syntax(file) {
+            let reads: std::collections::BTreeSet<_> = self
+                .0
+                .references()
+                .iter()
+                .filter(|r| r.role == ReferenceRole::Read && r.location.file == *file)
+                .filter_map(|r| r.target)
+                .collect();
+            for symbol in self.0.symbols().iter().filter(|s| {
+                s.location.file == *file
+                    && matches!(s.kind, SymbolKind::Constant | SymbolKind::Parameter)
+                    && !reads.contains(&s.id)
+            }) {
+                let (code, category, kind, scope) = match symbol.kind {
+                    SymbolKind::Constant => ("XC-512", "unused-constant", "Constant", "module"),
+                    SymbolKind::Parameter => {
+                        ("XC-513", "unused-parameter", "Parameter", "callable")
+                    }
+                    _ => unreachable!(),
+                };
+                warnings.push(Warning {
+                    code,
+                    category,
+                    message: format!(
+                        "{kind} '{}' is unused in this {scope}.",
+                        parse.slice(symbol.location.range)
+                    ),
+                    range: self.css_range(file, symbol.location.range),
+                });
+            }
             if !file.is_global()
                 && let Some(interface) = self.0.module_interface(file)
             {
