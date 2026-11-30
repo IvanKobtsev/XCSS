@@ -7,6 +7,34 @@ use std::{
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[test]
+fn check_rejects_unexpected_closing_delimiters_without_css_value_validation() {
+    let root = sandbox();
+    for prefix in [
+        "",
+        "@vars { --spacing-0; }\n",
+        "@vars { --spacing-0: length = 0px; }\n",
+    ] {
+        for close in [')', ']'] {
+            fs::write(
+                root.join("a.xcss"),
+                format!("{prefix}.a {{ width: --spacing-0{close}; }}"),
+            )
+            .unwrap();
+            for args in [vec!["check"], vec!["check", "--warning-inputs"]] {
+                let output = Command::new(env!("CARGO_BIN_EXE_xcss"))
+                    .current_dir(&root)
+                    .args(args)
+                    .output()
+                    .unwrap();
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(!output.status.success(), "Accepted {prefix:?} with {close}");
+                assert!(stderr.contains("XC-111"), "{stderr}");
+            }
+        }
+    }
+}
+
+#[test]
 fn unknown_at_rule_warnings_are_coded_suppressible_and_do_not_fail_checks() {
     let root = sandbox();
     fs::write(

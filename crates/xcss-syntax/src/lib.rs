@@ -484,9 +484,20 @@ impl Parser<'_> {
                 }
                 match value {
                     "(" => parens += 1,
-                    ")" => parens = parens.saturating_sub(1),
                     "[" => brackets += 1,
-                    "]" => brackets = brackets.saturating_sub(1),
+                    ")" | "]" if value == ")" && parens == 0 || value == "]" && brackets == 0 => {
+                        self.diagnostics.push(Diagnostic::error(
+                            "syntax.unexpected-close",
+                            &self.source.id,
+                            self.tokens[self.cursor].range,
+                            xcss_source::diagnostic_message![
+                                "Unexpected closing ",
+                                xcss_source::DiagnosticPart::code(value)
+                            ],
+                        ));
+                    }
+                    ")" => parens -= 1,
+                    "]" => brackets -= 1,
                     _ => {}
                 }
                 self.cursor += 1;

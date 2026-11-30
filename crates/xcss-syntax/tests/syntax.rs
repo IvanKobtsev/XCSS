@@ -184,6 +184,49 @@ fn rejects_sass_without_rejecting_injection_parameters() {
 }
 
 #[test]
+fn unexpected_closing_delimiters_report_the_token_and_preserve_following_declarations() {
+    for value in ["--spacing-0)", "--spacing-0]", "calc(1px + 2px))", "[one]]"] {
+        let source = format!("/* 😀 */ .a {{ width: {value}; height: 1px; }} .b {{ color: red; }}");
+        let p = parsed(&source);
+        let errors: Vec<_> = p
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "syntax.unexpected-close")
+            .collect();
+        assert_eq!(errors.len(), 1, "{source}: {:?}", p.diagnostics);
+        let start = source.find(value).unwrap() + value.len() - 1;
+        assert_eq!(
+            errors[0].location.range,
+            xcss_source::TextRange::new(start, start + 1)
+        );
+        assert_eq!(errors[0].severity, xcss_source::Severity::Error);
+        let properties: Vec<_> = p
+            .tree
+            .descendants()
+            .filter_map(|n| p.declaration(n))
+            .map(|d| d.property)
+            .collect();
+        assert_eq!(properties, ["width", "height", "color"]);
+    }
+}
+
+#[test]
+fn balanced_and_opaque_delimiters_remain_valid() {
+    let p = parsed(
+        r#"
+        .a[data-label=")]"]:is(.b, .c) {
+            width: calc(1px + (2px * 3));
+            grid-template-columns: [start] 1fr [end];
+            content: ")]"; /* )] */
+            --escaped: \)\];
+            @raw { arbitrary: )]; }
+        }
+    "#,
+    );
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+}
+
+#[test]
 fn recovers_unfinished_calls_and_declarations() {
     let p = parsed(".a { color: red\n width: 2px; @:foo(\n height: 3px; } .b { color: blue }");
     for property in ["width", "height", "color"] {
