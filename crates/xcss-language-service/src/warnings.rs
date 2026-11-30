@@ -10,10 +10,27 @@ pub struct Warning {
 }
 
 impl ServiceSnapshot {
-    /// Class and at-rule warnings, filtered by source-line suppression directives.
+    /// Class, variable and at-rule warnings, filtered by source-line suppression directives.
     pub fn warnings(&self, file: &FileId) -> Vec<Warning> {
         let mut warnings = self.class_warning_inputs(file);
         if let Some(parse) = self.0.syntax(file) {
+            if !file.is_global()
+                && let Some(interface) = self.0.module_interface(file)
+            {
+                for variable in interface.variables.values().filter(|v| v.uses.is_empty()) {
+                    for location in &variable.declarations {
+                        warnings.push(Warning {
+                            code: "XC-511",
+                            category: "unused-variable",
+                            message: format!(
+                                "Variable '{}' is unused in this module.",
+                                parse.slice(location.range)
+                            ),
+                            range: self.css_range(file, location.range),
+                        });
+                    }
+                }
+            }
             for node in parse
                 .tree
                 .descendants()

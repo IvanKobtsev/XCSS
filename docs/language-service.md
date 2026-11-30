@@ -3,7 +3,7 @@
 ## Combined checker warnings (API v9)
 
 `LanguageService.warnings(uri)` (Rust `ServiceSnapshot::warnings(file)`) returns
-class warnings and unknown at-rule warnings in source order. Each warning has
+class, unused variable and unknown at-rule warnings in source order. Each warning has
 `code`, `category`, `message`, and its original zero-based UTF-16 `range`.
 Editor hosts should replace calls to `classWarnings` with `warnings` and display
 the results with warning severity. `classWarnings` remains available with its
@@ -19,6 +19,14 @@ validate placement, grammar, or browser support. Raw contents remain opaque.
 
 The combined query applies the same code/start-line suppression as class
 warnings. CLI checking uses this query; compilation and Vite are unchanged.
+
+XC-511 (`unused-variable`) covers the name of each `@vars` or vanilla custom
+property declaration with no reads in the declaring module. It is enabled
+without TypeScript configuration; TypeScript consumers and `xVars` assignments
+do not count as reads. All `*.global.xcss` files are exempt. Any parsed read in
+the module counts, including in initializers and uncalled functions/injections;
+comments, strings and `@raw` contents remain opaque. The message is
+`Variable '--name' is unused in this module.`, preserving source spelling.
 
 ## Checker suppression and warning codes
 

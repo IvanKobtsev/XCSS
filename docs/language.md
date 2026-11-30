@@ -313,6 +313,18 @@ These warning codes are stable and never make a check fail:
 | XC-503 | Empty class |
 | XC-504 | Unused class |
 | XC-505 | Unknown at-rule |
+| XC-511 | Unused module variable |
+
+XC-511 warns on each `@vars` or vanilla custom property declaration whose
+variable has no reads anywhere in the declaring module. Reads include shorthand
+references, `var()` references and fallbacks, and references in nested rules,
+initializers, functions and injections, even if those functions or injections are
+never called. Any read prevents warnings on all declarations of that variable;
+this does not check whether individual assignments are used. TypeScript exports,
+`xVars` assignments and reads in other modules do not count. Comments, strings
+and `@raw` contents do not count. All `*.global.xcss` files are exempt. This
+warning is available without TypeScript configuration and can be suppressed with
+`// @xcss-ignore xc-511` immediately before a declaration.
 
 For an intentional extension at-rule, suppress XC-505 on its starting line:
 

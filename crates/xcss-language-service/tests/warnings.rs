@@ -2,6 +2,194 @@ use xcss_language_service::LanguageService;
 use xcss_source::FileId;
 
 #[test]
+fn unused_variables_warn_at_every_declaration_in_source_order() {
+    let mut service = LanguageService::new();
+    let file = FileId("a.xcss".into());
+    service.set_file(file.clone(), 1, "@vars { --z = 1px; --used = 2px; }\n.a { --z: 3px; --raw: 20px; --raw: 30px; width: --used; }\n.b { --used: 4px; }".into()).unwrap();
+    let snapshot = service.snapshot();
+    let warnings = snapshot.warnings(&file);
+    assert_eq!(warnings.len(), 4, "{warnings:?}");
+    assert_eq!(
+        warnings
+            .iter()
+            .map(|w| w.message.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Variable '--z' is unused in this module.",
+            "Variable '--z' is unused in this module.",
+            "Variable '--raw' is unused in this module.",
+            "Variable '--raw' is unused in this module.",
+        ]
+    );
+    for warning in &warnings {
+        assert_eq!(warning.code, "XC-511");
+        assert_eq!(warning.category, "unused-variable");
+    }
+    assert_eq!(warnings[0].range.start.line, 0);
+    assert_eq!(warnings[0].range.start.character, 8);
+    assert_eq!(warnings[0].range.end.character, 11);
+    assert!(warnings.windows(2).all(|w| {
+        (w[0].range.start.line, w[0].range.start.character)
+            < (w[1].range.start.line, w[1].range.start.character)
+    }));
+    assert!(snapshot.class_warnings(&file).is_empty());
+}
+
+#[test]
+fn variable_reads_anywhere_in_the_module_count_without_reachability_analysis() {
+    let mut service = LanguageService::new();
+    let file = FileId("a.xcss".into());
+    service
+        .set_file(
+            file.clone(),
+            1,
+            r#"
+@vars {
+    --short = 1px; --native = 2px; --fallback = 3px; --nested = 4px;
+    --function = 5px; --injection = 6px; --initial = 7px;
+    --scoped-initial = 8px; --unused-initializer = --scoped-initial;
+    --annotated = 9px;
+}
+.a {
+    width: --short; height: var(--native); margin: var(--external, var(--fallback));
+    --unused-raw: --initial;
+    &:hover { width: --nested; height: (--annotated as length); }
+}
+@function size(): length => --function;
+@injection paint { width: --injection; }
+"#
+            .into(),
+        )
+        .unwrap();
+    let warnings = service.snapshot().warnings(&file);
+    let unused: Vec<_> = warnings.iter().filter(|w| w.code == "XC-511").collect();
+    assert_eq!(unused.len(), 2, "{warnings:?}");
+    assert!(unused[0].message.contains("'--unused-initializer'"));
+    assert!(unused[1].message.contains("'--unused-raw'"));
+}
+
+#[test]
+fn variable_warnings_ignore_opaque_text_and_preserve_escaped_names_and_utf16() {
+    let mut service = LanguageService::new();
+    let file = FileId("a.xcss".into());
+    service
+        .set_file(
+            file.clone(),
+            1,
+            r#"/* 😀 */ @vars { --s\69 ze = 1px; --read = 2px; }
+.a { --r\61 w: 20px; --only-text: 1px; width: var(--r\65 ad); content: "--size --raw --only-text"; }
+/* width: --size; */ // height: var(--raw);
+@raw { .a { width: --size; height: var(--raw); --opaque: 1px; color: --only-text; } }
+"#
+            .into(),
+        )
+        .unwrap();
+    let warnings = service.snapshot().warnings(&file);
+    let unused: Vec<_> = warnings.iter().filter(|w| w.code == "XC-511").collect();
+    assert_eq!(unused.len(), 3, "{warnings:?}");
+    assert_eq!(
+        unused[0].message,
+        r#"Variable '--s\69 ze' is unused in this module."#
+    );
+    assert_eq!(unused[0].range.start.line, 0);
+    assert_eq!(unused[0].range.start.character, 17);
+    assert_eq!(unused[0].range.end.character, 26);
+    assert_eq!(
+        unused[1].message,
+        r#"Variable '--r\61 w' is unused in this module."#
+    );
+    assert_eq!(unused[1].range.start.character, 5);
+    assert_eq!(unused[1].range.end.character, 13);
+    assert!(unused[2].message.contains("'--only-text'"));
+}
+
+#[test]
+fn variable_warnings_are_module_local_and_global_files_are_exempt() {
+    let mut service = LanguageService::new();
+    let file = FileId("a.xcss".into());
+    let global = FileId("theme.global.xcss".into());
+    service
+        .set_file(
+            file.clone(),
+            1,
+            "@vars { --size = 1px; } .a { --raw: 2px; }".into(),
+        )
+        .unwrap();
+    service
+        .set_file(
+            FileId("b.xcss".into()),
+            1,
+            ".b { width: --size; height: var(--raw); }".into(),
+        )
+        .unwrap();
+    service
+        .set_file(
+            global.clone(),
+            1,
+            "@vars { --scoped = 1px; } :root { --theme: red; } .a { --other: 2px; }".into(),
+        )
+        .unwrap();
+    service
+        .set_typescript_file(
+            FileId("tsconfig.json".into()),
+            1,
+            r#"{"files":["app.ts"]}"#.into(),
+        )
+        .unwrap();
+    service.set_typescript_file(FileId("app.ts".into()), 1,
+        "import { vars, xVars } from './a.xcss'; vars.size; vars.raw; xVars({ size: '3px', raw: '4px' });".into()).unwrap();
+    service.set_typescript_project(Some("tsconfig.json".into()));
+    let snapshot = service.snapshot();
+    assert!(snapshot.typescript_project_warning().is_none());
+    assert!(snapshot.diagnostics(&FileId("app.ts".into())).is_empty());
+    assert_eq!(
+        snapshot
+            .warnings(&file)
+            .iter()
+            .filter(|w| w.code == "XC-511")
+            .count(),
+        2
+    );
+    assert!(
+        snapshot
+            .warnings(&global)
+            .iter()
+            .all(|w| w.code != "XC-511")
+    );
+    assert!(
+        snapshot
+            .warnings(&FileId("b.xcss".into()))
+            .iter()
+            .all(|w| w.code != "XC-511")
+    );
+}
+
+#[test]
+fn variable_warning_suppression_and_updates_preserve_old_snapshots() {
+    for newline in ["\n", "\r\n"] {
+        let mut service = LanguageService::new();
+        let file = FileId("a.xcss".into());
+        let source = "@vars {\n// @xcss-ignore xc-511\n--hidden = 1px;\n--visible = 2px;\n}\n.a {\n// @xcss-ignore xc-511\n--raw: 3px;\n--visible-raw: 4px;\n}".replace('\n', newline);
+        service.set_file(file.clone(), 1, source.clone()).unwrap();
+        let old = service.snapshot();
+        assert_eq!(old.warnings(&file).len(), 2);
+        service
+            .set_file(
+                file.clone(),
+                2,
+                format!("{source}\n.b {{ width: --visible; height: var(--visible-raw); }}"),
+            )
+            .unwrap();
+        assert!(service.snapshot().warnings(&file).is_empty());
+        assert_eq!(old.warnings(&file).len(), 2);
+        service.set_file(file.clone(), 3, source).unwrap();
+        assert_eq!(service.snapshot().warnings(&file).len(), 2);
+        service.remove_file(&file, 4).unwrap();
+        assert!(service.snapshot().warnings(&file).is_empty());
+    }
+}
+
+#[test]
 fn unknown_at_rules_use_name_ranges_and_preserve_class_queries() {
     let mut service = LanguageService::new();
     let file = FileId("a.xcss".into());

@@ -7,6 +7,58 @@ use std::{
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[test]
+fn unused_variable_warnings_are_advisory_suppressible_and_in_warning_inputs() {
+    let root = sandbox();
+    fs::write(
+        root.join("a.xcss"),
+        "@vars {\n--size = 1px;\n// @xcss-ignore xc-511\n--hidden = 2px;\n}\n.a { --raw: 20px; }\n",
+    )
+    .unwrap();
+    fs::write(root.join("theme.global.xcss"), ":root { --theme: red; }").unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_xcss"))
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let check = run(&["check"]);
+    let stderr = String::from_utf8_lossy(&check.stderr);
+    assert!(check.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("a.xcss:2:1: Warning: XC-511 Variable '--size' is unused in this module."),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("a.xcss:6:6: Warning: XC-511 Variable '--raw' is unused in this module."),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("XC-511").count(), 2, "{stderr}");
+    let json = run(&["check", "--warning-inputs"]);
+    assert!(
+        json.status.success(),
+        "{}",
+        String::from_utf8_lossy(&json.stderr)
+    );
+    let inputs: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    let warnings: Vec<_> = inputs
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|input| input["warnings"].as_array().unwrap())
+        .filter(|warning| warning["code"] == "XC-511")
+        .collect();
+    assert_eq!(warnings.len(), 2, "{inputs}");
+    assert_eq!(warnings[0]["range"]["start"]["line"], 1);
+    assert_eq!(warnings[0]["range"]["start"]["character"], 0);
+    assert_eq!(warnings[0]["range"]["end"]["character"], 6);
+    assert_eq!(
+        warnings[1]["message"],
+        "Variable '--raw' is unused in this module."
+    );
+}
+
+#[test]
 fn check_rejects_unexpected_closing_delimiters_without_css_value_validation() {
     let root = sandbox();
     for prefix in [
