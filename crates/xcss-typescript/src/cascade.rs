@@ -335,15 +335,15 @@ fn resolve_component(
         symbol = checker.get_aliased_symbol(symbol);
     }
     for &decl in symbol.declarations() {
-        if matches!(decl.kind(), Kind::ClassDeclaration | Kind::ClassExpression) {
-            if let Some(render) = decl.iter_children().into_iter().find(|n| {
+        if matches!(decl.kind(), Kind::ClassDeclaration | Kind::ClassExpression)
+            && let Some(render) = decl.iter_children().into_iter().find(|n| {
                 n.kind() == Kind::MethodDeclaration
                     && n.iter_children()
                         .into_iter()
                         .any(|name| name.kind() == Kind::Identifier && name.text() == "render")
-            }) {
-                return identity(project, render);
-            }
+            })
+        {
+            return identity(project, render);
         }
         if function(decl) && decl.body().is_some() {
             return identity(project, decl);
@@ -373,15 +373,15 @@ fn visit_component(
     if node != owner && function(node) && !callback(node) {
         return;
     }
-    if ast::is_expression_node(node) {
-        if matches!(
+    if ast::is_expression_node(node)
+        && matches!(
             node.kind(),
             Kind::Identifier | Kind::PropertyAccessExpression | Kind::ElementAccessExpression
-        ) {
-            let mut origins = Inputs::default();
-            inputs(checker, node, owner, &mut origins, 0);
-            classes.extend(origins.classes);
-        }
+        )
+    {
+        let mut origins = Inputs::default();
+        inputs(checker, node, owner, &mut origins, 0);
+        classes.extend(origins.classes);
     }
     if jsx(node) {
         let (tag, attrs) = if node.kind() == Kind::JsxOpeningElement {

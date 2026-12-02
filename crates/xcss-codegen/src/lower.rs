@@ -866,7 +866,7 @@ impl<'a> Lowerer<'a> {
             self.output_identity = self.utility_output_identity;
         }
         self.util_depth += 1;
-        let expanded = self.nodes(&def_file, &body.children, &call_frame, depth + 1);
+        let expanded = self.nodes(&def_file, &body.children, call_frame, depth + 1);
         self.util_depth -= 1;
         self.output_identity = old_output;
         let expanded = expanded?;
@@ -877,7 +877,7 @@ impl<'a> Lowerer<'a> {
             format!(":global(.{class})")
         };
         let mut mapped_header = Mapped::default();
-        mapped_header.push(&header, &origin);
+        mapped_header.push(&header, origin);
         let rule = Statement {
             unlayered: self.unlayered,
             kind: NodeKind::Rule,
@@ -889,7 +889,7 @@ impl<'a> Lowerer<'a> {
         for statement in self.flatten(vec![rule], None, 0)? {
             let layered = !statement.unlayered && context != "unlayered";
             if layered {
-                css.push(&format!("@layer {context} {{ @layer utils {{\n"), &origin);
+                css.push(&format!("@layer {context} {{ @layer utils {{\n"), origin);
             }
             for (condition, location) in &self.conditions {
                 css.append(condition);
@@ -900,7 +900,7 @@ impl<'a> Lowerer<'a> {
                 css.push("}\n", location);
             }
             if layered {
-                css.push("}}\n", &origin);
+                css.push("}}\n", origin);
             }
         }
         if owners.is_empty() {
