@@ -10,6 +10,24 @@ pub struct Variants<'a> {
 }
 
 impl ParseResult {
+    /// The authored at-rule name, excluding comments and whitespace in its header.
+    pub fn at_rule_name(&self, node: &Node) -> Option<&str> {
+        if !self.slice(node.header).trim_start().starts_with('@') {
+            return None;
+        }
+        let start = self
+            .tokens
+            .partition_point(|t| t.range.start < node.header.start);
+        let mut tokens = self.tokens[start..]
+            .iter()
+            .take_while(|t| t.range.end <= node.header.end)
+            .filter(|t| !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment));
+        let at = tokens.next()?;
+        let name = tokens.next()?;
+        (self.token_text(at) == "@" && at.range.end == name.range.start)
+            .then(|| self.token_text(name))
+    }
+
     pub fn variants(&self, node: &Node) -> Option<Variants<'_>> {
         if node.kind != NodeKind::Variants || node.block.is_some() {
             return None;

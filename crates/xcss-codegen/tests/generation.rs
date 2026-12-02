@@ -377,7 +377,16 @@ fn utilities_compose_defaults_and_keep_injected_rules_local() {
     let result = compile(&[("a.xcss", "@util truncate($lines: integer = 3) { display: -webkit-box; max-height: $lines * 1lh; } .a, :local(.b) { @:truncate(2); color: white; } .c { @:truncate; } .d { @:truncate(3); } span[data-truncate] { @:truncate(3); color: black; } .forced:hover { @:truncate(4) as injection; }")], "a.xcss", &[]).unwrap();
     let module = &result.modules[0];
     let shared = result.utilities.as_ref().unwrap();
-    assert_eq!(shared.rules.len(), 2, "{}", shared.css);
+    assert_eq!(
+        shared
+            .rules
+            .keys()
+            .filter(|key| !key.starts_with("@layer-order:"))
+            .count(),
+        2,
+        "{}",
+        shared.css
+    );
     assert!(shared.css.contains("._util_truncate_2"), "{}", shared.css);
     assert!(shared.css.contains("@layer utils"));
     assert!(module.classes["a"].contains("_util_truncate_2"));
@@ -412,7 +421,16 @@ fn utilities_share_across_modules_and_preserve_conditions_assets_and_maps() {
     };
     let project = generate(&snapshot, &id("src/a.xcss"), &options).unwrap();
     let shared = project.utilities.as_ref().unwrap();
-    assert_eq!(shared.rules.len(), 2, "{}", shared.css);
+    assert_eq!(
+        shared
+            .rules
+            .keys()
+            .filter(|key| !key.starts_with("@layer-order:"))
+            .count(),
+        2,
+        "{}",
+        shared.css
+    );
     assert!(shared.css.contains("../../lib/icon.svg"), "{}", shared.css);
     assert!(shared.css.contains("@media"));
     assert!(!shared.css.contains("components"));
@@ -450,7 +468,14 @@ fn utilities_share_across_modules_and_preserve_conditions_assets_and_maps() {
 fn utility_selectors_and_nested_calls_choose_the_right_emission_mode() {
     let result = compile(&[("a.xcss", "@injection plain { border-width: 1px; } @util inner { @:plain; color: red; } @util outer { @:inner; &:hover { opacity: .5; } } .a.b, .c:hover { @:outer; } .parent .descendant { @:outer; } :global(.g), .mixed { @:outer; } .composed { @:outer; color: blue; @:outer; }")], "a.xcss", &[]).unwrap();
     let shared = result.utilities.unwrap();
-    assert_eq!(shared.rules.len(), 1);
+    assert_eq!(
+        shared
+            .rules
+            .keys()
+            .filter(|key| !key.starts_with("@layer-order:"))
+            .count(),
+        1
+    );
     assert!(shared.css.contains("_util_outer"));
     assert!(!shared.css.contains("_util_inner"));
     let m = &result.modules[0];
@@ -483,13 +508,27 @@ fn imported_utilities_names_and_rule_order_are_stable() {
     ];
     let result = compile(&files, "a.xcss", &resolutions).unwrap();
     let shared = result.utilities.unwrap();
-    assert_eq!(shared.rules.len(), 2);
+    assert_eq!(
+        shared
+            .rules
+            .keys()
+            .filter(|key| !key.starts_with("@layer-order:"))
+            .count(),
+        2
+    );
     assert_eq!(result.modules[0].classes["a"].split_whitespace().count(), 3);
     assert!(shared.css.find("height:").unwrap() < shared.css.find("width:").unwrap());
     let merged = xcss_codegen::merge_utilities(vec![shared.clone(), shared.clone()])
         .unwrap()
         .unwrap();
-    assert_eq!(merged.rules.len(), 2);
+    assert_eq!(
+        merged
+            .rules
+            .keys()
+            .filter(|key| !key.starts_with("@layer-order:"))
+            .count(),
+        2
+    );
     assert!(merged.css.find("height:").unwrap() < merged.css.find("width:").unwrap());
     let minified = {
         let mut host = AnalysisHost::new();
@@ -521,8 +560,10 @@ fn utility_layer_preludes_global_keyframes_and_bundle_assets_keep_their_meaning(
     let snapshot = host.snapshot();
     let project = generate(&snapshot, &id("src/a.xcss"), &GenerateOptions::default()).unwrap();
     let shared = project.utilities.unwrap();
+    assert!(shared.css.starts_with("@layer layer-0;"), "{}", shared.css);
     assert!(
-        shared.css.starts_with("@layer components, utils;"),
+        shared.css.find("@layer components, utils;").unwrap()
+            < shared.css.find("@layer utils {").unwrap(),
         "{}",
         shared.css
     );

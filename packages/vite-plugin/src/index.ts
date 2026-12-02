@@ -30,6 +30,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
   let sync: Promise<void> | undefined
   let classPlan: NativeClassUsagePlan | undefined
   let classError: Error | undefined
+  const reportedClassWarnings = new Set<string>()
   const jsxModules = new Set<string>()
   const idFor = (path: string) => normalizePath(relative(root, path))
   const fileFor = (id: string) => normalizePath(resolvePath(root, id))
@@ -72,6 +73,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
     for (const resolution of resolutions) compiler.setResolution(resolution.importer, resolution.specifier, resolution.target)
     classPlan = undefined
     classError = undefined
+    reportedClassWarnings.clear()
     compiler.clearClassUsage()
     const classConfig = compiler.projectTsconfig()
     try {
@@ -82,15 +84,27 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       const project = classProject(classConfig, projectId)
       if (project.hasSources) classPlan = compiler.planClassUsage(projectId(classConfig), project.sources)
     } catch (error) {
-      if (version === projectVersion) classError = error instanceof Error ? error : new Error(String(error))
+      if (version === projectVersion && (error as NodeJS.ErrnoException).code !== 'ENOENT') classError = error instanceof Error ? error : new Error(String(error))
     }
   }
   async function ensureSynchronized() {
     for (;;) {
       const version = projectVersion
       await (sync ??= synchronize(version).catch(error => { sync = undefined; throw error }))
-      if (version === projectVersion) return
+      if (version === projectVersion) {
+        if (classError) throw classError
+        const cycle = classPlan?.diagnostics.find(item => item.code === 'XC-010')
+        if (cycle) throw new Error(fileFor(cycle.moduleId) + ': ' + cycle.message)
+        return
+      }
       sync = undefined
+    }
+  }
+  function reportSharedWarnings(warn: (warning: { message: string; id: string }) => void) {
+    for (const diagnostic of classPlan?.diagnostics ?? []) {
+      if (diagnostic.code !== 'XC-514' || reportedClassWarnings.has(diagnostic.moduleId)) continue
+      reportedClassWarnings.add(diagnostic.moduleId)
+      warn({ message: diagnostic.message, id: fileFor(diagnostic.moduleId) })
     }
   }
   function resultFor(result: NativeCompilation, fail: (error: { message: string; id?: string; loc?: { file: string; line: number; column: number } }) => never): Map<string, NativeArtifact> {
@@ -124,13 +138,13 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       if (!/\.[cm]?[jt]sx?$/i.test(id)) return
       jsxModules.add(id)
       await ensureSynchronized()
+      reportSharedWarnings(warning => this.warn(warning))
       // Vite turns load/transform watch dependencies into client imports. Missing
       // optional configs belong only to the server watcher (for creation events).
       for (const config of configFiles) {
         try { if ((await stat(config)).isFile()) this.addWatchFile(config) }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
       }
-      if (classError && /['"]@cross-css\/vite['"]/.test(code)) this.error(classError.message)
       const file = idFor(id)
       for (const warning of classPlan?.diagnostics.filter(item => item.severity === 'warning' && item.moduleId === file) ?? []) {
         this.warn({ message: warning.message, id, loc: { file: id, line: warning.line, column: warning.column - 1 } })
@@ -195,6 +209,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
     async load(id) {
       if (id === globalCssId()) {
         await ensureSynchronized()
+        reportSharedWarnings(warning => this.warn(warning))
         for (const module of sources.keys()) this.addWatchFile(fileFor(module))
         const result = compiler.compileGlobals()
         resultFor(result, error => this.error(error))
@@ -212,6 +227,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       if (id === utilityCssId()) {
         // Refresh from source on every shared-sheet request, including HMR removals.
         await ensureSynchronized()
+        reportSharedWarnings(warning => this.warn(warning))
         const result = compiler.compileUtilities([...utilityEntries].sort())
         resultFor(result, error => this.error(error))
         const shared = result.utilities
@@ -226,6 +242,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       if (virtual.kind !== 'module' && virtual.mode === 'url') return null
       activeIds.add(id)
       await ensureSynchronized()
+      reportSharedWarnings(warning => this.warn(warning))
       // Vite turns load/transform watch dependencies into client imports. Missing
       // optional configs belong only to the server watcher (for creation events).
       for (const config of configFiles) {

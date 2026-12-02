@@ -40,6 +40,8 @@ pub fn project_names(
         let mut lower =
             lower::Lowerer::new(snapshot, file, &file.0, options.source_root.as_deref());
         lower.asset_resolutions = Some(&options.asset_resolutions);
+        lower.cascade_level = options.cascade_levels.get(file).copied().unwrap_or(0);
+        lower.cascade_max = options.cascade_levels.values().copied().max().unwrap_or(0);
         let input = lower.module()?;
         let text = without_line_comments(&input.text);
         let sheet = StyleSheet::parse(

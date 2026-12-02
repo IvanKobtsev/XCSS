@@ -540,6 +540,7 @@ fn node_call_prefix(tokens: &[&Token], printer: &Printer<'_>) -> bool {
 }
 fn known_at_rule(header: &str) -> bool {
     [
+        "@unlayered",
         "@media",
         "@supports",
         "@container",

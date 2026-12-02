@@ -9,6 +9,7 @@ use tsrs_vfs::{FS, bundled, vfstest};
 use xcss_analysis::{AnalysisSnapshot, ModuleInterface};
 use xcss_source::{Diagnostic, FileId, SourceFile};
 
+mod cascade;
 mod diagnostics;
 mod editor;
 mod xvars;

@@ -113,6 +113,7 @@ fn run() -> Result<(), String> {
         .collect();
     let snapshot = host.snapshot();
     let mut injected_variables = Default::default();
+    let mut cascade_levels = Default::default();
     let project_config = xcss_resolver::ProjectConfig::load(&root)?;
     if let Some(config) = project_arg.or_else(|| {
         project_config
@@ -143,8 +144,10 @@ fn run() -> Result<(), String> {
                 return Err(errors.join("\n"));
             }
             injected_variables = plan.injected_variables;
+            cascade_levels = plan.cascade_levels;
             for diagnostic in plan.diagnostics.iter().filter(|d| {
-                d.severity == Severity::Warning && !d.location.file.0.ends_with(".xcss")
+                d.severity == Severity::Warning
+                    && (!d.location.file.0.ends_with(".xcss") || d.code == "XC-514")
             }) {
                 eprintln!(
                     "{}: warning {}: {}",
@@ -160,6 +163,7 @@ fn run() -> Result<(), String> {
         &GenerateOptions {
             include_globals: true,
             injected_variables,
+            cascade_levels,
             asset_resolutions: asset_options.asset_resolutions,
             output_paths,
             source_root: Some(root.to_string_lossy().replace('\\', "/")),

@@ -442,6 +442,36 @@ fn compile_errors_preserve_all_previous_artifacts() {
         assert_eq!(fs::read_to_string(root.join(name)).unwrap(), "previous");
     }
 }
+
+#[test]
+fn component_layers_and_cycle_errors_preserve_previous_outputs() {
+    let root = sandbox();
+    fs::write(root.join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"jsx":"preserve","module":"esnext","moduleResolution":"bundler"},"files":["app.tsx"]}"#).unwrap();
+    fs::write(root.join("a.xcss"), ".root { color: red; }").unwrap();
+    fs::write(root.join("b.xcss"), ".root { color: blue; }").unwrap();
+    let prelude = "import { styles as a } from './a.xcss'; import { styles as b } from './b.xcss'; type ClassName = string & { readonly __xcssClassName__: true }; declare global { namespace JSX { interface IntrinsicElements { div: any } } }";
+    fs::write(root.join("app.tsx"), format!("{prelude} function A(props: {{className?: ClassName}}) {{ return <div xClass={{a.root}}/>; }} function B(props: {{className?: ClassName}}) {{ return <A className={{b.root}}/>; }}")).unwrap();
+    let output = run(&root, "b.xcss", "out.css");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let css = fs::read_to_string(root.join("out.css")).unwrap();
+    assert!(css.contains("@layer layer-1"), "{css}");
+    let names = ["out.css", "out.css.map", "out.exports.json"];
+    let previous: Vec<_> = names
+        .iter()
+        .map(|name| fs::read(root.join(name)).unwrap())
+        .collect();
+    fs::write(root.join("app.tsx"), format!("{prelude} function A(props: {{className?: ClassName}}) {{ return <B className={{a.root}}/>; }} function B(props: {{className?: ClassName}}) {{ return <A className={{b.root}}/>; }}")).unwrap();
+    let output = run(&root, "b.xcss", "out.css");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("XC-010"));
+    for (name, previous) in names.iter().zip(previous) {
+        assert_eq!(fs::read(root.join(name)).unwrap(), previous);
+    }
+}
 #[test]
 fn rejects_sass_and_double_scoped_output() {
     let root = sandbox();

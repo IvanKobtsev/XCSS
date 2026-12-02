@@ -147,7 +147,13 @@ impl ServiceSnapshot {
             && matches!(context, "rule" | "injection")
             && matches!(
                 at_name.as_str(),
-                "@media" | "@supports" | "@container" | "@layer" | "@scope" | "@starting-style"
+                "@media"
+                    | "@supports"
+                    | "@container"
+                    | "@layer"
+                    | "@scope"
+                    | "@starting-style"
+                    | "@unlayered"
             );
         let next = match node.kind {
             NodeKind::Rule => "rule",

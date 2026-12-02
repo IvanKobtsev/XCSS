@@ -8,11 +8,13 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("XC-007", "XC-007", "Unknown xVars key"),
     ("XC-008", "XC-008", "Invalid xVars value"),
     ("XC-009", "XC-009", "Invalid xClass value"),
+    ("XC-010", "XC-010", "Circular style passing"),
     ("XC-506", "XC-506", "Undeclared variable"),
     ("XC-507", "XC-507", "Non-global root variable"),
     ("XC-508", "XC-508", "Unknown variable type"),
     ("XC-509", "XC-509", "Conflicting variable types"),
     ("XC-510", "XC-510", "Invalid inferred variable value"),
+    ("XC-514", "XC-514", "Shared XCSS module"),
     ("binding.ambiguous-function", "XC-216", "Ambiguous function"),
     (
         "binding.ambiguous-injection",
@@ -102,6 +104,7 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "XC-111",
         "Unexpected closing token",
     ),
+    ("syntax.unlayered", "XC-125", "Invalid unlayered block"),
     (
         "syntax.unsupported-composes",
         "XC-122",

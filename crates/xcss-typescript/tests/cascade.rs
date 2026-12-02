@@ -1,0 +1,191 @@
+use std::sync::Arc;
+use xcss_analysis::AnalysisHost;
+use xcss_source::{FileId, SourceFile};
+use xcss_typescript::{Project, class_usage};
+
+fn plan(source: &str) -> xcss_typescript::ClassUsagePlan {
+    let mut host = AnalysisHost::new();
+    for name in ["button", "submit", "form", "other", "shared"] {
+        host.set_file(FileId(format!("{name}.xcss")), 1, ".root { color: red; }")
+            .unwrap();
+    }
+    let prelude = r#"
+import { styles as b } from './button.xcss';
+import { styles as s } from './submit.xcss';
+import { styles as f } from './form.xcss';
+import { styles as o } from './other.xcss';
+import { styles as shared } from './shared.xcss';
+type ClassName = string & { readonly __xcssClassName__: true };
+declare global { namespace JSX { interface IntrinsicElements { div: any } } }
+declare function hook(value: unknown): void;
+"#;
+    let project = Project {
+        config: "tsconfig.json".into(),
+        files: [("tsconfig.json", r#"{"compilerOptions":{"strict":true,"jsx":"preserve","module":"esnext","moduleResolution":"bundler"},"files":["app.tsx"]}"#.into()),
+            ("app.tsx", format!("{prelude}\n{source}"))].into_iter().map(|(path, text)| {
+                let id = FileId(path.into()); (id.clone(), Arc::new(SourceFile::new(id, 1, text)))
+            }).collect(),
+    };
+    class_usage(&project, &host.snapshot()).unwrap()
+}
+fn level(plan: &xcss_typescript::ClassUsagePlan, name: &str) -> u32 {
+    plan.cascade_levels[&FileId(format!("{name}.xcss"))]
+}
+
+#[test]
+fn chain_branch_and_hook_uses() {
+    let p = plan(
+        r#"
+function Button(props: { className?: ClassName }) { return <div xClass={[b.root, props.className]} />; }
+function Submit(props: { className?: ClassName }) { return <Button className={s.root} />; }
+function Form() { hook(f.root); return <div><Button className={f.root}/><Submit className={f.root}/></div>; }
+"#,
+    );
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert_eq!(
+        (level(&p, "button"), level(&p, "submit"), level(&p, "form")),
+        (0, 1, 2)
+    );
+}
+#[test]
+fn forwarding_is_per_prop_and_does_not_increment() {
+    let p = plan(
+        r#"
+function Button(props: { className?: ClassName }) { return <div xClass={[b.root, props.className]} />; }
+function Submit(props: { className?: ClassName }) { return <Button className={s.root} />; }
+function Wrapper({ low, high }: { low?: ClassName; high?: ClassName }) { return <div><Button className={low}/><Submit className={high}/></div>; }
+function Form() { return <Wrapper low={f.root}/>; }
+function Other() { return <Wrapper high={o.root}/>; }
+"#,
+    );
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert_eq!((level(&p, "form"), level(&p, "other")), (1, 2));
+}
+#[test]
+fn shared_modules_are_boundaries_and_string_passes_do_not_rank() {
+    let p = plan(
+        r#"
+function A(props: { className?: ClassName }) { hook(shared.root); return <B className={shared.root}/>; }
+function B(props: { className?: ClassName }) { hook(shared.root); return <A className={shared.root}/>; }
+function Text(props: { className?: string }) { return <div/>; }
+function Form() { return <Text className={f.root}/>; }
+"#,
+    );
+    assert_eq!(
+        p.diagnostics.iter().filter(|d| d.code == "XC-514").count(),
+        1,
+        "{:?}",
+        p.diagnostics
+    );
+    assert!(!p.diagnostics.iter().any(|d| d.code == "XC-010"));
+    assert_eq!((level(&p, "shared"), level(&p, "form")), (0, 0));
+}
+#[test]
+fn positive_cycles_fail_but_forwarding_cycles_do_not() {
+    let p = plan(
+        r#"
+function A(props: { className?: ClassName }) { return <B className={b.root}/>; }
+function B(props: { className?: ClassName }) { return <A className={s.root}/>; }
+"#,
+    );
+    assert_eq!(
+        p.diagnostics.iter().filter(|d| d.code == "XC-010").count(),
+        2,
+        "{:?}",
+        p.diagnostics
+    );
+    let p = plan(
+        r#"
+function A(props: { className?: ClassName }) { return <B className={props.className}/>; }
+function B(props: { className?: ClassName }) { return <A className={props.className}/>; }
+function Form() { return <A className={f.root}/>; }
+"#,
+    );
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert_eq!(level(&p, "form"), 1);
+}
+#[test]
+fn opaque_targets_and_all_private_modules() {
+    let p = plan(
+        r#"
+declare function External(props: { className?: ClassName }): any;
+function Form() { hook(o.root); return <External className={f.root}/>; }
+"#,
+    );
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert_eq!((level(&p, "form"), level(&p, "other")), (1, 1));
+}
+
+#[test]
+fn spreads_forward_each_effective_prop() {
+    let p = plan(
+        r#"
+function Button(props: { className?: ClassName }) { return <div xClass={[b.root, props.className]}/>; }
+function Submit(props: { className?: ClassName }) { return <Button className={s.root}/>; }
+function Wrapper(props: { className?: ClassName }) { return <Submit {...props}/>; }
+function Form() { const className = f.root; const props = { className }; return <Wrapper {...props}/>; }
+function Other() { return <Submit className={o.root} {...{ className: undefined }}/>; }
+"#,
+    );
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert_eq!((level(&p, "form"), level(&p, "other")), (2, 0));
+}
+
+#[test]
+fn precise_prop_types_and_type_only_references_are_not_consumption() {
+    let p = plan(
+        r#"
+const classAlias: ClassName = f.root;
+function Button(props: { className?: ClassName }) { return <div xClass={[b.root, props.className]}/>; }
+function Wrapper(props: { className?: typeof f.root }) { type Example = typeof b.root; return <Button className={props.className}/>; }
+function Form() { return <Wrapper className={classAlias}/>; }
+"#,
+    );
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert_eq!((level(&p, "button"), level(&p, "form")), (0, 1));
+}
+
+#[test]
+fn optional_union_spreads_preserve_possible_values() {
+    let p = plan(
+        r#"
+declare const condition: boolean;
+function Button(props: { className?: ClassName }) { return <div xClass={[b.root, props.className]}/>; }
+function Submit(props: { className?: ClassName }) { return <Button className={s.root}/>; }
+function Form() { const props = condition ? { className: f.root } : {}; return <Submit {...props}/>; }
+function Other() { const props = condition ? { className: undefined } : {}; return <Submit className={o.root} {...props}/>; }
+"#,
+    );
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert_eq!((level(&p, "form"), level(&p, "other")), (2, 2));
+}
+
+#[test]
+fn render_callbacks_belong_to_the_enclosing_component() {
+    let p = plan(
+        r#"
+function Button(props: { className?: ClassName }) { return <div xClass={b.root}/>; }
+function Form() { return <div xClass={f.root}>{[1, 2].map(n => <Button className={f.root}/>)}</div>; }
+"#,
+    );
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert_eq!(level(&p, "form"), 1);
+}
+
+#[test]
+fn class_render_methods_and_wrappers_are_resolved() {
+    let p = plan(
+        r#"
+declare class Base<P> { props: P; constructor(props: P); }
+class Button extends Base<{ className?: ClassName }> { render() { return <div xClass={[b.root, this.props.className]}/>; } }
+class Submit extends Base<{ className?: ClassName }> { render() { return <Button className={s.root}/>; } }
+class Wrapper extends Base<{ className?: ClassName }> { render() { return <Submit className={this.props.className}/>; } }
+function Form() { return <Wrapper className={f.root}/>; }
+"#,
+    );
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert_eq!(
+        (level(&p, "button"), level(&p, "submit"), level(&p, "form")),
+        (0, 1, 2)
+    );
+}

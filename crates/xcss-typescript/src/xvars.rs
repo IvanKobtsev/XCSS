@@ -25,6 +25,7 @@ pub struct ClassOrigin {
 
 #[derive(Default)]
 pub struct ClassUsagePlan {
+    pub cascade_levels: BTreeMap<FileId, u32>,
     pub injected_variables: BTreeSet<(FileId, String)>,
     pub sites: BTreeMap<FileId, Vec<ClassSite>>,
     pub diagnostics: Vec<Diagnostic>,
@@ -153,7 +154,10 @@ pub(crate) fn check(
         check.visit(&mut checker, file.as_node(), javascript.then_some(snapshot));
     }
     diagnostics.extend(snapshot.variable_diagnostics(&injected));
+    let (cascade_levels, cascade_diagnostics) = crate::cascade::plan(program, project, snapshot);
+    diagnostics.extend(cascade_diagnostics);
     ClassUsagePlan {
+        cascade_levels,
         sites,
         diagnostics,
         injected_variables: injected,

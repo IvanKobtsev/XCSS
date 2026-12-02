@@ -4,6 +4,43 @@ import { build } from 'vite'
 import xcss from '@cross-css/vite/react-plugin'
 import { Compiler } from '../../../packages/native/index.js'
 
+test('component cascade layers override specificity in either stylesheet order', async ({ page }) => {
+  const c = new Compiler()
+  c.setFile('button.xcss', 1, '@util fill($color: color) { background-color: $color; } .root.root { color: red; @:fill(red); }')
+  c.setFile('submit.xcss', 1, '.root { color: blue; @:fill(blue); }')
+  c.setFile('form.xcss', 1, '.root { color: green; @:fill(green); } @unlayered { .escape { color: purple; } }')
+  const plan = c.planClassUsage('tsconfig.json', [
+    { path: 'tsconfig.json', text: '{"compilerOptions":{"strict":true,"jsx":"preserve","module":"esnext","moduleResolution":"bundler"},"files":["app.tsx"]}' },
+    { path: 'app.tsx', text: `
+      import { styles as b } from './button.xcss';
+      import { styles as s } from './submit.xcss';
+      import { styles as f } from './form.xcss';
+      type ClassName = string & { readonly __xcssClassName__: true };
+      declare global { namespace JSX { interface IntrinsicElements { div: any } } }
+      function Button(props: { className?: ClassName }) { return <div xClass={[b.root, props.className]}/>; }
+      function Submit(props: { className?: ClassName }) { return <Button className={s.root}/>; }
+      function Form() { return <Submit className={f.root}/>; }
+    ` },
+  ])
+  expect(plan.diagnostics).toEqual([])
+  expect(plan.cascadeLevels).toEqual({ 'button.xcss': 0, 'submit.xcss': 1, 'form.xcss': 2 })
+  const modules = ['button.xcss', 'submit.xcss', 'form.xcss'].map(id => {
+    const result = c.compile(id)
+    expect(result.success).toBe(true)
+    return result.artifacts[0]
+  })
+  const shared = c.compileUtilities(['button.xcss', 'submit.xcss', 'form.xcss']).utilities!.css
+  const classes = modules.map(m => m.classes.root).join(' ')
+  for (const stylesheets of [[shared, ...modules.map(m => m.css)], [...modules.map(m => m.css).reverse(), shared]]) {
+    await page.setContent(stylesheets.map(css => `<style>${css}</style>`).join('') + `
+      <div id="layered" class="${classes}">Layered</div>
+      <div id="escaped" class="${classes} ${modules[2].classes.escape}">Unlayered</div>`)
+    await expect(page.locator('#layered')).toHaveCSS('color', 'rgb(0, 128, 0)')
+    await expect(page.locator('#layered')).toHaveCSS('background-color', 'rgb(0, 128, 0)')
+    await expect(page.locator('#escaped')).toHaveCSS('color', 'rgb(128, 0, 128)')
+  }
+})
+
 test('flattened parent lists keep independent specificity and declaration order', async ({ page }) => {
   const compiler = new Compiler()
   compiler.setFile('nesting.xcss', 1, `

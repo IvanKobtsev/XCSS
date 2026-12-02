@@ -337,6 +337,7 @@ fn root_declarations(parse: &ParseResult, node: &Node, root: bool) -> Vec<(Strin
             "@container",
             "@layer",
             "@starting-style",
+            "@unlayered",
         ]
         .iter()
         .any(|name| parse.slice(node.header).trim_start().starts_with(name))

@@ -16,7 +16,9 @@ export function classProject(config: string, idFor: (file: string) => string) {
   }
   const parsed = ts.getParsedCommandLineOfConfigFile(config, {}, host)
   if (!parsed) throw new Error('Cannot load XCSS TypeScript project ' + config)
-  if (parsed.errors.length) throw new Error(parsed.errors.map(error =>
+  // A stylesheet-only project may use tsconfig solely for aliases.
+  const errors = parsed.errors.filter(error => error.code !== 18003)
+  if (errors.length) throw new Error(errors.map(error =>
     ts.flattenDiagnosticMessageText(error.messageText, '\n')).join('\n'))
   const compilerHost = ts.createCompilerHost(parsed.options)
   compilerHost.readFile = readFile

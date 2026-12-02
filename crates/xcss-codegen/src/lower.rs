@@ -1,4 +1,21 @@
 use super::*;
+fn conditional(header: &str) -> bool {
+    matches!(
+        header
+            .split(|c: char| c.is_whitespace() || c == '(' || c == '/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str(),
+        "@media"
+            | "@supports"
+            | "@container"
+            | "@scope"
+            | "@starting-style"
+            | "@document"
+            | "@-moz-document"
+    )
+}
 #[derive(Clone, Default)]
 pub(super) struct Frame {
     pub parameters: BTreeMap<SymbolId, Mapped>,
@@ -12,6 +29,7 @@ pub(super) struct Content {
 }
 #[derive(Clone)]
 struct Statement {
+    unlayered: bool,
     kind: NodeKind,
     header: Mapped,
     children: Option<Vec<Statement>>,
@@ -19,6 +37,9 @@ struct Statement {
     preserve_content: bool,
 }
 pub(super) struct Lowerer<'a> {
+    pub cascade_level: u32,
+    pub cascade_max: u32,
+    unlayered: bool,
     pub snapshot: &'a AnalysisSnapshot,
     pub entry: &'a FileId,
     pub output_identity: &'a str,
@@ -51,6 +72,9 @@ impl<'a> Lowerer<'a> {
         source_root: Option<&'a str>,
     ) -> Self {
         Self {
+            cascade_level: 0,
+            cascade_max: 0,
+            unlayered: false,
             snapshot,
             entry,
             output_identity,
@@ -145,16 +169,42 @@ impl<'a> Lowerer<'a> {
             }
         }
         // Native @imports must precede registrations and ordinary rules.
+        let origin = Location {
+            file: self.entry.clone(),
+            range: TextRange::default(),
+        };
         for statement in statements.iter().filter(|s| {
             s.kind == NodeKind::Import || s.header.text.trim_start().starts_with("@charset ")
         }) {
             self.print(statement, &mut out);
         }
         out.append(&registrations_text);
+        let order = (0..=self.cascade_max)
+            .map(|level| format!("layer-{level}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push(&format!("@layer {order};\n"), &origin);
+        let mut layered = false;
         for statement in statements.iter().filter(|s| {
             s.kind != NodeKind::Import && !s.header.text.trim_start().starts_with("@charset ")
         }) {
+            let needs_layer = !self.entry.is_global() && !statement.unlayered;
+            if layered != needs_layer {
+                if layered {
+                    out.push("}\n", &origin);
+                }
+                if needs_layer {
+                    out.push(
+                        &format!("@layer layer-{} {{\n", self.cascade_level),
+                        &origin,
+                    );
+                }
+                layered = needs_layer;
+            }
             self.print(statement, &mut out);
+        }
+        if layered {
+            out.push("}\n", &origin);
         }
         out.append(&self.injected_utils);
         Ok(out)
@@ -215,6 +265,12 @@ impl<'a> Lowerer<'a> {
                 )]);
             }
             if parent.is_some() && matches!(statement.kind, NodeKind::Declaration | NodeKind::Raw) {
+                if declarations
+                    .first()
+                    .is_some_and(|s: &Statement| s.unlayered != statement.unlayered)
+                {
+                    Self::flush_declarations(parent, &mut declarations, &mut out);
+                }
                 declarations.push(statement);
                 continue;
             }
@@ -237,6 +293,7 @@ impl<'a> Lowerer<'a> {
                     children.insert(
                         0,
                         Statement {
+                            unlayered: statement.unlayered,
                             kind: NodeKind::Declaration,
                             header: declaration,
                             children: None,
@@ -287,7 +344,37 @@ impl<'a> Lowerer<'a> {
                     )?);
                 }
                 // Keyframes and declaration-only/unknown at-rules are opaque.
-                out.push(statement);
+                if conditional(&statement.header.text) || keyword == "@layer" {
+                    // Lift opt-outs through conditions without changing their order or predicates.
+                    let mut group: Option<Statement> = None;
+                    for child in statement.children.take().unwrap_or_default() {
+                        if keyword == "@layer" && child.unlayered {
+                            if let Some(group) = group.take() {
+                                out.push(group);
+                            }
+                            out.push(child);
+                            continue;
+                        }
+                        if group
+                            .as_ref()
+                            .is_some_and(|g| g.unlayered != child.unlayered)
+                        {
+                            out.push(group.take().unwrap());
+                        }
+                        let g = group.get_or_insert_with(|| {
+                            let mut g = statement.clone();
+                            g.unlayered = child.unlayered;
+                            g.children = Some(Vec::new());
+                            g
+                        });
+                        g.children.as_mut().unwrap().push(child);
+                    }
+                    if let Some(group) = group {
+                        out.push(group);
+                    }
+                } else {
+                    out.push(statement);
+                }
             } else {
                 out.push(statement);
             }
@@ -305,6 +392,7 @@ impl<'a> Lowerer<'a> {
             return;
         }
         out.push(Statement {
+            unlayered: declarations[0].unlayered,
             kind: NodeKind::Rule,
             header: parent.unwrap().clone(),
             origin: declarations[0].origin.clone(),
@@ -337,6 +425,31 @@ impl<'a> Lowerer<'a> {
                     "Injection expansion exceeds the depth or statement limit",
                 )]);
             }
+            if node.kind == NodeKind::AtRule && parse.at_rule_name(node) == Some("unlayered") {
+                let old = self.unlayered;
+                self.unlayered = true;
+                let result = self.nodes(file, &node.children, frame, depth + 1);
+                self.unlayered = old;
+                out.extend(result?);
+                continue;
+            }
+            if self.unlayered
+                && match node.kind {
+                    NodeKind::Rule | NodeKind::Call | NodeKind::Content | NodeKind::Constant => {
+                        false
+                    }
+                    NodeKind::Declaration => self.selector.is_none(),
+                    NodeKind::AtRule => !conditional(parse.slice(node.header)),
+                    _ => true,
+                }
+            {
+                return Err(vec![Diagnostic::error(
+                    "generate.unlayered-rule",
+                    file,
+                    node.header,
+                    "@unlayered permits only selector rules, declarations within selectors, and conditional groups",
+                )]);
+            }
             match node.kind {
                 NodeKind::Raw => {
                     let range = node.raw_body().unwrap();
@@ -364,6 +477,7 @@ impl<'a> Lowerer<'a> {
                     header.push(&marker, &location);
                     header.raw.insert(marker, (body, location));
                     out.push(Statement {
+                        unlayered: self.unlayered,
                         kind: NodeKind::Raw,
                         header,
                         children: None,
@@ -471,96 +585,14 @@ impl<'a> Lowerer<'a> {
                     }
                     let is_util = body.kind == NodeKind::Util;
                     if is_util && self.util_depth == 0 {
-                        let Some(selector) = self.selector.clone() else {
-                            return Err(vec![Diagnostic::error(
-                                "generate.util-selector",
-                                file,
-                                node.header,
-                                "A util call requires a selector",
-                            )]);
-                        };
-                        let owners = if syntax.as_injection {
-                            Vec::new()
-                        } else {
-                            composition_classes(&selector)
-                        };
-                        let arguments: Vec<_> = signature
-                            .parameters
-                            .iter()
-                            .map(|p| canonical(&call_frame.parameters[&p.symbol].text))
-                            .collect();
-                        let symbol = self.snapshot.symbol(target).unwrap();
-                        let identity = format!("{}:{}:{:?}", def_file.0, symbol.name, arguments);
-                        let mut label = std::iter::once(readable(&symbol.name))
-                            .chain(arguments.iter().map(|v| readable(v)))
-                            .collect::<Vec<_>>()
-                            .join("_");
-                        let base = format!("_util_{label}");
-                        if !owners.is_empty() {
-                            label.push('_');
-                            label.extend(identity.bytes().map(|byte| format!("{byte:02x}")));
-                        }
-                        let class = format!("_util_{label}");
-                        self.utility_names
-                            .insert(class.clone(), (base, identity.clone()));
-                        let old_output = call_output;
-                        if !owners.is_empty() {
-                            self.output_identity = self.utility_output_identity;
-                        }
-                        self.util_depth += 1;
-                        let expanded =
-                            self.nodes(&def_file, &body.children, &call_frame, depth + 1);
-                        self.util_depth -= 1;
-                        self.output_identity = old_output;
-                        let expanded = expanded?;
-                        let mut css = Mapped::default();
-                        css.push("@layer utils {\n", &origin);
-                        for (condition, location) in &self.conditions {
-                            css.append(condition);
-                            css.push(" {\n", location);
-                        }
-                        let header = if owners.is_empty() {
-                            format!("_util_inj_\\[{label}\\], {selector}")
-                        } else {
-                            format!(":global(.{class})")
-                        };
-                        let mut mapped_header = Mapped::default();
-                        mapped_header.push(&header, &origin);
-                        let rule = Statement {
-                            kind: NodeKind::Rule,
-                            header: mapped_header,
-                            children: Some(expanded),
-                            origin: origin.clone(),
-                            preserve_content: false,
-                        };
-                        for statement in self.flatten(vec![rule], None, 0)? {
-                            self.print(&statement, &mut css);
-                        }
-                        for (_, location) in self.conditions.iter().rev() {
-                            css.push("}\n", location);
-                        }
-                        css.push("}\n", &origin);
-                        if owners.is_empty() {
-                            self.injected_utils.append(&css);
-                        } else {
-                            for owner in owners {
-                                self.utility_classes
-                                    .entry(owner)
-                                    .or_default()
-                                    .push(class.clone());
-                            }
-                            let key = format!(
-                                "{identity}:{:?}",
-                                self.conditions
-                                    .iter()
-                                    .map(|(m, _)| &m.text)
-                                    .collect::<Vec<_>>()
-                            );
-                            if !self.utilities.contains_key(&key) {
-                                self.utility_order.push(key.clone());
-                                self.utilities.insert(key, css);
-                            }
-                        }
+                        self.utility(
+                            target,
+                            &call_frame,
+                            depth,
+                            &origin,
+                            call_output,
+                            syntax.as_injection,
+                        )?;
                     } else {
                         out.extend(self.nodes(
                             &def_file,
@@ -630,6 +662,7 @@ impl<'a> Lowerer<'a> {
                     };
                     header.append(&value);
                     out.push(Statement {
+                        unlayered: self.unlayered,
                         kind: node.kind,
                         header,
                         children: None,
@@ -767,6 +800,7 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                     out.push(Statement {
+                        unlayered: self.unlayered,
                         kind: node.kind,
                         header,
                         children,
@@ -778,6 +812,121 @@ impl<'a> Lowerer<'a> {
         }
         Ok(out)
     }
+    fn utility(
+        &mut self,
+        target: SymbolId,
+        call_frame: &Frame,
+        depth: usize,
+        origin: &Location,
+        call_output: &'a str,
+        as_injection: bool,
+    ) -> Result<(), Vec<Diagnostic>> {
+        let (definition, body) = self.snapshot.injection_definition(target).unwrap();
+        let def_file = definition.source.id.clone();
+        let signature = self.snapshot.signature(target).unwrap();
+        let Some(selector) = self.selector.clone() else {
+            return Err(vec![Diagnostic::error(
+                "generate.util-selector",
+                &origin.file,
+                origin.range,
+                "A util call requires a selector",
+            )]);
+        };
+        let owners = if as_injection {
+            Vec::new()
+        } else {
+            composition_classes(&selector)
+        };
+        let arguments: Vec<_> = signature
+            .parameters
+            .iter()
+            .map(|p| canonical(&call_frame.parameters[&p.symbol].text))
+            .collect();
+        let symbol = self.snapshot.symbol(target).unwrap();
+        let context = if self.unlayered || self.entry.is_global() {
+            "unlayered".to_owned()
+        } else {
+            format!("layer-{}", self.cascade_level)
+        };
+        let identity = format!("{context}:{}:{}:{:?}", def_file.0, symbol.name, arguments);
+        let mut label = std::iter::once(readable(&symbol.name))
+            .chain(arguments.iter().map(|v| readable(v)))
+            .collect::<Vec<_>>()
+            .join("_");
+        let base = format!("_util_{label}");
+        if !owners.is_empty() {
+            label.push('_');
+            label.extend(identity.bytes().map(|byte| format!("{byte:02x}")));
+        }
+        let class = format!("_util_{label}");
+        self.utility_names
+            .insert(class.clone(), (base, identity.clone()));
+        let old_output = call_output;
+        if !owners.is_empty() {
+            self.output_identity = self.utility_output_identity;
+        }
+        self.util_depth += 1;
+        let expanded = self.nodes(&def_file, &body.children, &call_frame, depth + 1);
+        self.util_depth -= 1;
+        self.output_identity = old_output;
+        let expanded = expanded?;
+        let mut css = Mapped::default();
+        let header = if owners.is_empty() {
+            format!("_util_inj_\\[{label}\\], {selector}")
+        } else {
+            format!(":global(.{class})")
+        };
+        let mut mapped_header = Mapped::default();
+        mapped_header.push(&header, &origin);
+        let rule = Statement {
+            unlayered: self.unlayered,
+            kind: NodeKind::Rule,
+            header: mapped_header,
+            children: Some(expanded),
+            origin: origin.clone(),
+            preserve_content: false,
+        };
+        for statement in self.flatten(vec![rule], None, 0)? {
+            let layered = !statement.unlayered && context != "unlayered";
+            if layered {
+                css.push(&format!("@layer {context} {{ @layer utils {{\n"), &origin);
+            }
+            for (condition, location) in &self.conditions {
+                css.append(condition);
+                css.push(" {\n", location);
+            }
+            self.print(&statement, &mut css);
+            for (_, location) in self.conditions.iter().rev() {
+                css.push("}\n", location);
+            }
+            if layered {
+                css.push("}}\n", &origin);
+            }
+        }
+        if owners.is_empty() {
+            self.injected_utils.append(&css);
+        } else {
+            for owner in owners {
+                self.utility_classes
+                    .entry(owner)
+                    .or_default()
+                    .push(class.clone());
+            }
+            let key = format!(
+                "{identity}:{:?}",
+                self.conditions
+                    .iter()
+                    .map(|(m, _)| &m.text)
+                    .collect::<Vec<_>>()
+            );
+            if !self.utilities.contains_key(&key) {
+                self.utility_order.push(key.clone());
+                self.utilities.insert(key, css);
+            }
+        }
+        Ok(())
+    }
+
     fn print(&self, statement: &Statement, out: &mut Mapped) {
         out.append(&statement.header);
         if let Some(children) = &statement.children {

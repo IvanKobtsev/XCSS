@@ -173,6 +173,13 @@ Use `xClass` with clsx inputs: strings, conditional values, object maps, and
 nested or dynamic arrays. Array order never changes specificity. Typed variant
 labels still resolve to scoped classes; ordinary strings are global classes.
 
+XCSS assigns module cascade layers from JSX passes to `ClassName`-typed component
+props. A component's own styles sit above the components receiving them; wrappers
+that only forward props add no level. Shared modules stay at level 0 with a warning,
+and circular style passing is an error. Use `@unlayered { .rule { ... } }` for scoped
+rules outside the generated layers. See [component cascade layers](docs/generation.md#component-cascade-layers)
+for the rules, utility behavior, and native APIs.
+
 With `noUncheckedIndexedAccess` enabled, TypeScript treats keys in the
 bundled `cssVars` declaration as potentially absent. For a variable declared
 in the stylesheet, use `[cssVars.buttonWidth!]` as the computed key.

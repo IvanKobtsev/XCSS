@@ -21,12 +21,16 @@ rebasing. `merge_utilities` unions artifacts from multiple entries by definition
 resolved arguments, and enclosing runtime conditions. Generated utility classes
 are appended to class-export values; they are not additional export keys.
 
-All utility styles use the top-level `utils` layer. Composed rules live in the
-shared artifact; selector-based calls stay in their caller's artifact. Nesting
-selectors resolve before extraction, and media/supports/container conditions are
-preserved. Explicit top-level layer-order statements are copied into the shared
-prelude so importing utilities does not establish an unintended layer order.
-Consequently a shared artifact may contain only layer-order statements.
+Utility styles use a `utils` sublayer inside the consuming module's cascade
+layer. Ordinary rules in that level outrank utilities; utilities from a higher
+level can override lower-level component rules. Composed rules live in the shared
+artifact; selector-based calls stay in their caller's artifact. Utility identities
+include the layer (or unlayered context), preventing cross-level reuse from
+affecting other consumers. Nesting selectors resolve before extraction, and
+media/supports/container conditions are preserved. Shared artifacts carry the
+complete generated layer-order prelude before their rules.
+Authored layer-order declarations are copied into that prelude within the caller's
+assigned layer, so loading shared utilities first preserves sublayer ordering.
 
 The CLI writes `<output>.utils.css` (for example `out.utils.css`), with an adjacent
 source map, and imports it from generated module stylesheets. Bundling includes
@@ -50,6 +54,59 @@ Lowering retains source spans for declarations, values, substituted arguments,
 and content. Backend rule maps are composed with lowering maps and enriched with
 declaration/value-token origins. Serialization may normalize equivalent values
 (e.g. calc(10px + 2px) to 12px); such values map to their source expression.
+
+## Component cascade layers
+
+XCSS analyzes the selected TypeScript project's JSX component call sites before
+generation. A component that introduces styles starts at level 0. Passing its
+classes to a component prop typed as `ClassName` assigns it one level above the
+highest destination. All its private XCSS modules receive that component level.
+For example, Button, SubmitButton, and Form form levels 0, 1, and 2 when each
+passes its own classes to the preceding component. Pass `className` to custom
+components declaring that prop; `xClass` normalization applies to intrinsic
+elements.
+
+The checker follows the XCSS class brand through type aliases and optional props.
+Plain `string` and untyped destinations do not create dependencies. Forwarding
+through a wrapper adds no level and follows the particular prop's destinations.
+Hooks and ordinary function calls create no dependency edges. External components
+without an inspectable implementation provide a level-0 boundary.
+
+A module whose classes are used by several components is pinned to level 0 and
+reports `XC-514`, recommending separate modules or a global stylesheet. Imports
+of constants alone do not count as consumption. Shared-module outgoing passes
+do not affect ranking. Circular style passing reports `XC-010` with the modules,
+components, and related JSX locations. Forwarding-only cycles do not raise levels.
+
+Every stylesheet declares the complete project order, such as
+`@layer layer-0, layer-1, layer-2;`, before generated layer blocks. Independent and
+lazy stylesheet loading therefore use the same order. Bundles deduplicate these
+preludes. User-authored layers in ordinary modules become sublayers of the
+module's level. Global stylesheets remain unlayered.
+
+`ClassUsagePlan.cascade_levels` and native `planClassUsage().cascadeLevels` expose
+the module-level map. Native compilation retains it until project inputs change
+or `clearClassUsage()` is called. Rust hosts pass the map through
+`GenerateOptions.cascade_levels`; standalone compilation without a component
+project assigns level 0. Class names and source maps retain their existing
+contracts. CSS layer precedence applies normally, including reversed layer order
+for `!important`; XCSS does not rewrite importance.
+
+Use `@unlayered` to opt individual rules out while retaining class scoping:
+
+```xcss
+.Button { color: blue; }
+@unlayered {
+  .Button { color: red; }
+}
+```
+
+The wrapper disappears from CSS. It can also occur inside selectors and
+conditional groups; enclosing selectors and conditions survive extraction.
+Only selector rules, declarations within selectors, and conditional groups are
+allowed. Imports, layer directives, descriptor rules such as `@font-face`,
+keyframes, and opaque `@raw` blocks are rejected inside it. Expanded injection
+contents are checked too. Utilities called inside it inherit the opt-out.
 
 ## Lowering
 

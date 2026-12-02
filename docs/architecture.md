@@ -27,6 +27,9 @@ behind a host-supplied in-memory filesystem. Per-module synthetic declarations
 replace permissive XCSS types only inside that checker. Comparing precise and
 permissive checks filters unrelated TS errors. Project configuration and required
 resolution failures remain visible. No synthetic declarations are written to disk.
+The same checker builds an owned graph of components and ClassName prop forwarding.
+Strongly connected components distinguish harmless forwarding loops from style
+passing cycles; the resulting module levels are host-supplied codegen inputs.
 The workspace pins Rust 1.99 for this integration.
 
 The facade contains no language implementation. Filesystem discovery, alias

@@ -107,6 +107,7 @@ pub struct NativeClassSite {
 
 #[napi(object, object_from_js = false)]
 pub struct NativeClassUsagePlan {
+    pub cascade_levels: BTreeMap<String, u32>,
     pub sites: Vec<NativeClassSite>,
     pub diagnostics: Vec<NativeDiagnostic>,
 }
@@ -123,6 +124,7 @@ pub struct Compiler {
     root: std::path::PathBuf,
     assets: GenerateOptions,
     host: AnalysisHost,
+    class_diagnostics: Vec<Diagnostic>,
 }
 #[napi]
 impl Compiler {
@@ -133,6 +135,7 @@ impl Compiler {
             root: std::path::PathBuf::new(),
             assets: GenerateOptions::default(),
             host: AnalysisHost::new(),
+            class_diagnostics: Vec::new(),
         }
     }
 
@@ -152,6 +155,7 @@ impl Compiler {
             xcss_resolver::Resolver::load(&self.root, config.as_deref().map(std::path::Path::new))
                 .map_err(napi::Error::from_reason)?;
         self.assets = GenerateOptions::default();
+        self.class_diagnostics.clear();
         Ok(self
             .resolver
             .configs
@@ -180,6 +184,8 @@ impl Compiler {
     }
     #[napi]
     pub fn clear_class_usage(&mut self) {
+        self.class_diagnostics.clear();
+        self.assets.cascade_levels.clear();
         self.assets.injected_variables.clear();
         self.assets.planned_names = None;
     }
@@ -190,6 +196,7 @@ impl Compiler {
         config: String,
         sources: Vec<NativeProjectSource>,
     ) -> napi::Result<NativeClassUsagePlan> {
+        self.clear_class_usage();
         self.assets.planned_names = None;
         let snapshot = self.host.snapshot();
         let project = xcss_language_service::TypeScriptProject {
@@ -205,6 +212,7 @@ impl Compiler {
         };
         let plan = xcss_language_service::class_usage(&project, &snapshot)
             .map_err(napi::Error::from_reason)?;
+        self.class_diagnostics = plan.diagnostics.clone();
         let diagnostics = plan
             .diagnostics
             .into_iter()
@@ -225,6 +233,7 @@ impl Compiler {
             })
             .collect();
         self.assets.injected_variables = plan.injected_variables;
+        self.assets.cascade_levels = plan.cascade_levels;
         let mut sites = Vec::new();
         for (id, entries) in plan.sites {
             for entry in entries {
@@ -261,7 +270,16 @@ impl Compiler {
             )
         })?;
         self.assets.planned_names = Some(std::sync::Arc::new(names));
-        Ok(NativeClassUsagePlan { sites, diagnostics })
+        Ok(NativeClassUsagePlan {
+            cascade_levels: self
+                .assets
+                .cascade_levels
+                .iter()
+                .map(|(f, &n)| (f.0.clone(), n))
+                .collect(),
+            sites,
+            diagnostics,
+        })
     }
     #[napi]
     pub fn set_file(
@@ -270,7 +288,7 @@ impl Compiler {
         revision: u32,
         source: String,
     ) -> napi::Result<()> {
-        self.assets.planned_names = None;
+        self.clear_class_usage();
         self.assets
             .asset_resolutions
             .remove(&FileId(module_id.clone()));
@@ -288,7 +306,7 @@ impl Compiler {
     }
     #[napi]
     pub fn remove_file(&mut self, module_id: String, revision: u32) -> napi::Result<()> {
-        self.assets.planned_names = None;
+        self.clear_class_usage();
         self.assets
             .asset_resolutions
             .remove(&FileId(module_id.clone()));
@@ -298,13 +316,16 @@ impl Compiler {
     }
     #[napi]
     pub fn set_resolution(&mut self, importer: String, specifier: String, target: Option<String>) {
-        self.assets.planned_names = None;
+        self.clear_class_usage();
         self.host
             .set_resolution(FileId(importer), specifier, target.map(FileId));
     }
     #[napi]
     pub fn compile_utilities(&mut self, entries: Vec<String>) -> NativeCompilation {
         let snapshot = self.host.snapshot();
+        if self.class_diagnostics.iter().any(|d| d.code == "XC-010") {
+            return convert_compilation(Err(self.class_diagnostics.clone()), &snapshot);
+        }
         let planning = self.assets.clone();
         if let Ok(names) = xcss_core::project_names(&snapshot, &planning) {
             self.assets.planned_names = Some(std::sync::Arc::new(names));
@@ -316,6 +337,7 @@ impl Compiler {
                 &snapshot,
                 &FileId(entry),
                 &GenerateOptions {
+                    cascade_levels: self.assets.cascade_levels.clone(),
                     planned_names: self.assets.planned_names.clone(),
                     injected_variables: self.assets.injected_variables.clone(),
                     asset_resolutions: self.assets.asset_resolutions.clone(),
@@ -357,6 +379,9 @@ impl Compiler {
     #[napi]
     pub fn compile_globals(&mut self) -> NativeCompilation {
         let snapshot = self.host.snapshot();
+        if self.class_diagnostics.iter().any(|d| d.code == "XC-010") {
+            return convert_compilation(Err(self.class_diagnostics.clone()), &snapshot);
+        }
         let result = xcss_core::generate_globals(&snapshot, &self.assets, None).map(|module| {
             GeneratedProject {
                 entry: FileId("__xcss_globals__.css".into()),
@@ -386,6 +411,9 @@ impl Compiler {
         bundle: Option<bool>,
     ) -> NativeCompilation {
         let snapshot = self.host.snapshot();
+        if self.class_diagnostics.iter().any(|d| d.code == "XC-010") {
+            return convert_compilation(Err(self.class_diagnostics.clone()), &snapshot);
+        }
         let planning = self.assets.clone();
         if let Ok(names) = xcss_core::project_names(&snapshot, &planning) {
             self.assets.planned_names = Some(std::sync::Arc::new(names));
@@ -394,6 +422,7 @@ impl Compiler {
             &snapshot,
             &FileId(entry),
             &GenerateOptions {
+                cascade_levels: self.assets.cascade_levels.clone(),
                 injected_variables: self.assets.injected_variables.clone(),
                 asset_resolutions: self.assets.asset_resolutions.clone(),
                 planned_names: self.assets.planned_names.clone(),

@@ -90,6 +90,9 @@ impl ServiceSnapshot {
                     continue;
                 }
                 let decoded = xcss_syntax::ast::decode_identifier(parse.slice(name.range));
+                if decoded == "unlayered" {
+                    continue;
+                }
                 if CSS_AT_RULES.contains(&decoded.to_ascii_lowercase().as_str()) {
                     continue;
                 }

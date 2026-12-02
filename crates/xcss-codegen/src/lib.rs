@@ -18,6 +18,8 @@ pub type AssetResolutions = BTreeMap<FileId, BTreeMap<String, Result<String, Str
 
 #[derive(Clone, Debug, Default)]
 pub struct GenerateOptions {
+    /// Project-wide component cascade plan. Unassigned modules use level zero.
+    pub cascade_levels: BTreeMap<FileId, u32>,
     /// Host-owned plan, valid only for the current snapshot.
     pub planned_names: Option<std::sync::Arc<ProjectNames>>,
     /// Host-resolved URLs, keyed by definition file and decoded URL. Targets use source-root coordinates.
@@ -229,6 +231,8 @@ pub fn generate(
             options.source_root.as_deref(),
         );
         lower.asset_resolutions = Some(&options.asset_resolutions);
+        lower.cascade_level = options.cascade_levels.get(file).copied().unwrap_or(0);
+        lower.cascade_max = options.cascade_levels.values().copied().max().unwrap_or(0);
         lower.utility_output_identity = &utility_identity;
         let mapped = lower.module()?;
         utility_globals.extend(lower.globals.clone());
@@ -239,13 +243,18 @@ pub fn generate(
                 && node.block.is_none()
                 && header.to_ascii_lowercase().starts_with("@layer ")
             {
-                let key = format!("@layer-order:{header}");
+                let declaration = if file.is_global() {
+                    format!("{header};\n")
+                } else {
+                    format!("@layer layer-{} {{ {header}; }}\n", lower.cascade_level)
+                };
+                let key = format!("@layer-order:{declaration}");
                 if let std::collections::btree_map::Entry::Vacant(entry) =
                     utility_rules.entry(key.clone())
                 {
                     let mut mapped = Mapped::default();
                     mapped.push(
-                        &format!("{header};\n"),
+                        &declaration,
                         &Location {
                             file: file.clone(),
                             range: node.header,
@@ -316,6 +325,21 @@ pub fn generate(
     let utilities = if utility_rules.is_empty() {
         None
     } else {
+        let key = "@layer-order:generated".to_owned();
+        let mut prelude = Mapped::default();
+        let order = (0..=options.cascade_levels.values().copied().max().unwrap_or(0))
+            .map(|n| format!("layer-{n}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        prelude.push(
+            &format!("@layer {order};\n"),
+            &Location {
+                file: entry.clone(),
+                range: TextRange::default(),
+            },
+        );
+        utility_order.insert(0, key.clone());
+        utility_rules.insert(key, prelude);
         let mut mapped = Mapped::default();
         let mut rules = BTreeMap::new();
         utility_order.sort_by_key(|key| !key.starts_with("@layer-order:"));
@@ -442,6 +466,8 @@ fn bundle_modules(
     let mut map = parcel_sourcemap::SourceMap::new("/");
     let mut sources = BTreeSet::new();
     let mut imports = Vec::new();
+    let mut preludes = Vec::new();
+    let mut seen_preludes = BTreeSet::new();
     let mut bodies = Vec::new();
     let mut native_imports = BTreeSet::new();
     for module in &ordered {
@@ -452,16 +478,20 @@ fn bundle_modules(
             raw::masked(&module.css, &raw_ranges),
         )));
         let mut cursor = 0;
-        for node in parsed
-            .tree
-            .children
-            .iter()
-            .filter(|n| n.kind == NodeKind::Import)
-        {
+        for node in parsed.tree.children.iter().filter(|n| {
+            n.kind == NodeKind::Import
+                || n.kind == NodeKind::AtRule
+                    && n.block.is_none()
+                    && parsed.slice(n.header).starts_with("@layer ")
+        }) {
             if cursor < node.range.start {
                 bodies.push((*module, TextRange::new(cursor, node.range.start)));
             }
-            imports.push((*module, node.range));
+            if node.kind == NodeKind::Import {
+                imports.push((*module, node.range));
+            } else if seen_preludes.insert(parsed.slice(node.header).to_owned()) {
+                preludes.push((*module, node.range));
+            }
             cursor = node.range.end;
         }
         if cursor < module.css.len() {
@@ -471,7 +501,7 @@ fn bundle_modules(
         native_imports.extend(module.native_imports.iter().cloned());
     }
     let mut raw_ranges = Vec::new();
-    for (module, range) in imports.into_iter().chain(bodies) {
+    for (module, range) in imports.into_iter().chain(preludes).chain(bodies) {
         let source =
             parcel_sourcemap::SourceMap::from_json("/", &module.source_map).map_err(|e| {
                 vec![Diagnostic::error(

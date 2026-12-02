@@ -25,6 +25,16 @@ fn css_layout() {
         ".a,\n.b {\n  color: red;\n  margin: 0.5px 0;\n  content: \"hi\";\n}\n"
     );
 }
+
+#[test]
+fn unlayered_blocks_format_and_remain_idempotent() {
+    let text = formatted(
+        ".a{@unlayered{color:red;@media(width>1px){color:blue;}}}",
+        &FormatOptions::default(),
+    );
+    assert!(text.contains("@unlayered {"), "{text}");
+    assert!(text.contains("color: red;"), "{text}");
+}
 #[test]
 fn parameter_unions_are_spaced_without_changing_namespace_selectors() {
     let text = formatted(

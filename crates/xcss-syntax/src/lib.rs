@@ -651,6 +651,59 @@ pub fn valid_css_value(value: &str) -> bool {
 
 fn validate_fragments(result: &mut ParseResult) {
     let mut diagnostics = result.diagnostics.to_vec();
+    fn unlayered(
+        result: &ParseResult,
+        node: &Node,
+        active: bool,
+        selector: bool,
+        deferred: bool,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let keyword = result.at_rule_name(node).unwrap_or("");
+        let opt_out = node.kind == NodeKind::AtRule && keyword == "unlayered";
+        if opt_out && (node.block.is_none() || result.significant(node.header).len() != 2) {
+            diagnostics.push(Diagnostic::error(
+                "syntax.unlayered",
+                &result.source.id,
+                node.header,
+                "@unlayered requires a block and accepts no prelude",
+            ));
+        }
+        if active
+            && match node.kind {
+                NodeKind::Rule | NodeKind::Constant | NodeKind::Call | NodeKind::Content => false,
+                NodeKind::Declaration => !selector && !deferred,
+                NodeKind::AtRule => {
+                    !(opt_out
+                        || matches!(
+                            keyword.to_ascii_lowercase().as_str(),
+                            "media"
+                                | "supports"
+                                | "container"
+                                | "scope"
+                                | "starting-style"
+                                | "document"
+                                | "-moz-document"
+                        ))
+                        || node.block.is_none()
+                }
+                _ => true,
+            }
+        {
+            diagnostics.push(Diagnostic::error("syntax.unlayered", &result.source.id, node.header, "@unlayered permits only selector rules, declarations within selectors, and conditional groups"));
+        }
+        for child in &node.children {
+            unlayered(
+                result,
+                child,
+                active || opt_out,
+                selector || node.kind == NodeKind::Rule,
+                deferred || matches!(node.kind, NodeKind::Injection | NodeKind::Util),
+                diagnostics,
+            );
+        }
+    }
+    unlayered(result, &result.tree, false, false, false, &mut diagnostics);
     for node in result.tree.descendants() {
         if !node.missing.is_empty() {
             continue;
