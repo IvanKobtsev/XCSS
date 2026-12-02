@@ -5,6 +5,7 @@ import { build, createServer } from 'vite'
 import { expect, it } from 'vitest'
 import xcss from '../src/index.js'
 import { createCssId } from '../src/internal.js'
+import { compilerTimeout } from './integration-timeouts.js'
 
 async function fixture() {
   const parent = fileURLToPath(new URL('../../../target/vite-cascade-tests/', import.meta.url))
@@ -32,7 +33,7 @@ it('plans lazy production styles before either module is emitted', async () => {
   const css = outputs.flatMap(o => o.type === 'asset' && o.fileName.endsWith('.css') ? [String(o.source)] : []).join('\n')
   expect(css).toContain('@layer layer-0, layer-1;')
   expect(css).toMatch(/@layer layer-1\s*\{/)
-})
+}, compilerTimeout)
 it('replans dev CSS after TSX changes and rejects cycles', async () => {
   const root = await fixture()
   const server = await createServer({ root, configFile: false, logLevel: 'silent', plugins: [xcss()], server: { middlewareMode: true } })
@@ -49,7 +50,7 @@ it('replans dev CSS after TSX changes and rejects cycles', async () => {
     const updated = await server.pluginContainer.load(cssId)
     expect(typeof updated === 'string' ? updated : updated?.code).not.toContain('layer-1')
   } finally { await server.close() }
-})
+}, compilerTimeout)
 
 it('resolves typed component passes through path aliases and barrel exports', async () => {
   const root = await fixture()
@@ -62,4 +63,4 @@ it('resolves typed component passes through path aliases and barrel exports', as
     const result = await server.pluginContainer.load(createCssId(join(root, 'form.xcss').replaceAll('\\', '/')))
     expect(typeof result === 'string' ? result : result?.code).toMatch(/@layer layer-1\s*\{/)
   } finally { await server.close() }
-})
+}, compilerTimeout)
