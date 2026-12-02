@@ -12,9 +12,9 @@
 
 - Breaking: language-service API v8 replaces diagnostic `message` strings with typed `messageParts`. CLI and compiler text render from the same definitions. XC-303 now reports passed and parameter types; XC-302 uses a single expected count or hyphenated range. CLI checking omits the label prefix for these two codes.
 
-- Add the framework-neutral `override()` helper with positive integer literal validation, strict class-origin tracing, class-specific markers, utility contributions, and rejection of repeated overrides. Generate only requested class/level pairs, including guarded functional selectors and unboosted negative-selector unions.
+- Breaking: remove the `override()` specificity helper, its diagnostics, and generated specificity markers.
 - Expand `xClass` to full clsx inputs while preserving typed variant-label resolution; remove fixed-slot metadata and restrictions.
-- Breaking: native `planClassUsage`/`clearClassUsage` and Rust `class_usage` replace slot planning. Artifacts now expose per-export override outputs; CLI `compile --project` collects requests. Rebuild CSS and JavaScript together.
+- Breaking: native `planClassUsage`/`clearClassUsage` and Rust `class_usage` replace slot planning. The planner resolves typed variants and injected variables.
 
 - Breaking: flatten nested XCSS rules with independent parent-list specificity and preserve declaration order. Existing selector syntax is unchanged; Sass suffix syntax is not added.
 - Breaking: remove positional specificity and generated aliases from `xClass`. Tuple order no longer changes CSS precedence or scoped-name allocation. Rebuild CSS and JavaScript together.

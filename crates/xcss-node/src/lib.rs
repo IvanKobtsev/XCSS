@@ -32,8 +32,6 @@ pub struct NativeArtifact {
     pub source_map: String,
     #[napi(ts_type = "Record<string, string>")]
     pub classes: StringMap,
-    #[napi(ts_type = "Record<string, Record<string, string>>")]
-    pub overrides: NestedStringMap,
     #[napi(ts_type = "Record<string, string>")]
     pub custom_properties: StringMap,
     #[napi(ts_type = "Record<string, string>")]
@@ -64,24 +62,6 @@ pub struct NativeUtilityRule {
 }
 /// Define own data properties rather than invoking JavaScript prototype setters.
 pub struct StringMap(BTreeMap<String, String>);
-pub struct NestedStringMap(BTreeMap<String, BTreeMap<String, String>>);
-impl ToNapiValue for NestedStringMap {
-    unsafe fn to_napi_value(
-        raw: napi::sys::napi_env,
-        value: Self,
-    ) -> napi::Result<napi::sys::napi_value> {
-        let env = napi::Env::from(raw);
-        let mut object = Object::new(&env)?;
-        for (key, value) in value.0 {
-            let nested = unsafe { StringMap::to_napi_value(raw, StringMap(value)) }?;
-            let nested = Object::from_raw(raw, nested);
-            object.define_properties(&[napi::Property::new()
-                .with_utf8_name(&key)?
-                .with_value(&nested)])?;
-        }
-        unsafe { Object::to_napi_value(raw, object) }
-    }
-}
 impl ToNapiValue for StringMap {
     unsafe fn to_napi_value(
         raw: napi::sys::napi_env,
@@ -122,9 +102,6 @@ pub struct NativeClassSite {
     pub module_id: String,
     pub start: u32,
     pub end: u32,
-    pub argument_start: Option<u32>,
-    pub argument_end: Option<u32>,
-    pub level: Option<String>,
     pub origins: Vec<NativeClassOrigin>,
 }
 
@@ -146,7 +123,6 @@ pub struct Compiler {
     root: std::path::PathBuf,
     assets: GenerateOptions,
     host: AnalysisHost,
-    override_uses: BTreeMap<FileId, BTreeMap<String, std::collections::BTreeSet<String>>>,
 }
 #[napi]
 impl Compiler {
@@ -157,7 +133,6 @@ impl Compiler {
             root: std::path::PathBuf::new(),
             assets: GenerateOptions::default(),
             host: AnalysisHost::new(),
-            override_uses: BTreeMap::new(),
         }
     }
 
@@ -177,7 +152,6 @@ impl Compiler {
             xcss_resolver::Resolver::load(&self.root, config.as_deref().map(std::path::Path::new))
                 .map_err(napi::Error::from_reason)?;
         self.assets = GenerateOptions::default();
-        self.override_uses.clear();
         Ok(self
             .resolver
             .configs
@@ -208,7 +182,6 @@ impl Compiler {
     pub fn clear_class_usage(&mut self) {
         self.assets.injected_variables.clear();
         self.assets.planned_names = None;
-        self.override_uses.clear();
     }
 
     #[napi]
@@ -218,7 +191,6 @@ impl Compiler {
         sources: Vec<NativeProjectSource>,
     ) -> napi::Result<NativeClassUsagePlan> {
         self.assets.planned_names = None;
-        self.override_uses.clear();
         let snapshot = self.host.snapshot();
         let project = xcss_language_service::TypeScriptProject {
             config,
@@ -257,16 +229,6 @@ impl Compiler {
         for (id, entries) in plan.sites {
             for entry in entries {
                 let offset = |byte| project.files[&id].text()[..byte].encode_utf16().count() as u32;
-                if let Some(level) = &entry.level {
-                    for origin in &entry.origins {
-                        self.override_uses
-                            .entry(origin.module.clone())
-                            .or_default()
-                            .entry(origin.class.clone())
-                            .or_default()
-                            .insert(level.clone());
-                    }
-                }
                 sites.push(NativeClassSite {
                     props: entry.props,
                     module_id: id
@@ -276,9 +238,6 @@ impl Compiler {
                         .to_owned(),
                     start: offset(entry.range.start),
                     end: offset(entry.range.end),
-                    argument_start: entry.argument.map(|r| offset(r.start)),
-                    argument_end: entry.argument.map(|r| offset(r.end)),
-                    level: entry.level,
                     origins: entry
                         .origins
                         .into_iter()
@@ -291,8 +250,7 @@ impl Compiler {
                 });
             }
         }
-        let mut options = self.assets.clone();
-        options.override_uses = self.override_uses.clone();
+        let options = self.assets.clone();
         let names = xcss_core::project_names(&snapshot, &options).map_err(|errors| {
             napi::Error::from_reason(
                 errors
@@ -347,8 +305,7 @@ impl Compiler {
     #[napi]
     pub fn compile_utilities(&mut self, entries: Vec<String>) -> NativeCompilation {
         let snapshot = self.host.snapshot();
-        let mut planning = self.assets.clone();
-        planning.override_uses = self.override_uses.clone();
+        let planning = self.assets.clone();
         if let Ok(names) = xcss_core::project_names(&snapshot, &planning) {
             self.assets.planned_names = Some(std::sync::Arc::new(names));
         }
@@ -360,7 +317,6 @@ impl Compiler {
                 &FileId(entry),
                 &GenerateOptions {
                     planned_names: self.assets.planned_names.clone(),
-                    override_uses: self.override_uses.clone(),
                     injected_variables: self.assets.injected_variables.clone(),
                     asset_resolutions: self.assets.asset_resolutions.clone(),
                     ..GenerateOptions::default()
@@ -430,8 +386,7 @@ impl Compiler {
         bundle: Option<bool>,
     ) -> NativeCompilation {
         let snapshot = self.host.snapshot();
-        let mut planning = self.assets.clone();
-        planning.override_uses = self.override_uses.clone();
+        let planning = self.assets.clone();
         if let Ok(names) = xcss_core::project_names(&snapshot, &planning) {
             self.assets.planned_names = Some(std::sync::Arc::new(names));
         }
@@ -442,7 +397,6 @@ impl Compiler {
                 injected_variables: self.assets.injected_variables.clone(),
                 asset_resolutions: self.assets.asset_resolutions.clone(),
                 planned_names: self.assets.planned_names.clone(),
-                override_uses: self.override_uses.clone(),
                 minify: minify.unwrap_or(false),
                 bundle: bundle.unwrap_or(false),
                 ..GenerateOptions::default()
@@ -530,7 +484,6 @@ fn convert_compilation(
                     css: m.css,
                     source_map: m.source_map,
                     classes: StringMap(m.classes),
-                    overrides: NestedStringMap(m.overrides),
                     custom_properties: StringMap(m.custom_properties),
                     css_vars: StringMap(m.css_vars),
                     stylesheet_dependencies: m

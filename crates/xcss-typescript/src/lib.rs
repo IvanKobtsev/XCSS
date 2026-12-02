@@ -139,13 +139,9 @@ fn with_program<T>(
             );
         }
     }
-    let helper = format!(
-        "{}export declare const override: ((className: ClassName, specificity?: number) => ClassName) & {{ readonly __xcssOverrideHelper__: true }};",
-        CLASS_NAME
-    );
     files
         .entry(format!("/{prefix}node_modules/@cross-css/vite/index.d.ts"))
-        .or_insert(helper);
+        .or_insert_with(|| CLASS_NAME.to_owned());
     files
         .entry(format!(
             "/{prefix}node_modules/@cross-css/vite/package.json"

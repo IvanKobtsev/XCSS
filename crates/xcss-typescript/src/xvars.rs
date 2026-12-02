@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use xcss_source::{DiagnosticPart as Part, diagnostic_message as message};
 
 use tsrs_ast::{self as ast, Kind, Node, NodeFlags, SourceFile, Symbol, SymbolFlags};
-use tsrs_checker::{Checker, LiteralValue, SignatureKind, Type, TypeFlags};
+use tsrs_checker::{Checker, LiteralValue, Type, TypeFlags};
 use tsrs_compiler::{Context, Program};
 use tsrs_core::P;
 use xcss_analysis::{
@@ -21,7 +21,6 @@ pub struct ClassOrigin {
     pub module: FileId,
     pub class: String,
     pub variant_label: Option<String>,
-    pub overridden: bool,
 }
 
 #[derive(Default)]
@@ -34,8 +33,6 @@ pub struct ClassUsagePlan {
 pub struct ClassSite {
     pub props: bool,
     pub range: TextRange,
-    pub argument: Option<TextRange>,
-    pub level: Option<String>,
     pub origins: BTreeSet<ClassOrigin>,
 }
 
@@ -116,12 +113,6 @@ pub(crate) fn check(
     let mut diagnostics = Vec::new();
     let mut injected = BTreeSet::new();
     let mut sites = BTreeMap::new();
-    let mut component_calls = Vec::new();
-    for &file in program.source_files() {
-        if project_file(project, file).is_some() {
-            collect_component_calls(file.as_node(), &mut component_calls);
-        }
-    }
     let context = Context::default();
     for &file in program.source_files() {
         let name = file.file_name();
@@ -157,7 +148,6 @@ pub(crate) fn check(
             diagnostics: &mut diagnostics,
             snapshot,
             sites: sites.entry(id.clone()).or_insert_with(Vec::new),
-            component_calls: &component_calls,
         };
         // TS may suppress semantic diagnostics for JavaScript files with checkJs off.
         check.visit(&mut checker, file.as_node(), javascript.then_some(snapshot));
@@ -180,7 +170,6 @@ struct Check<'a> {
     diagnostics: &'a mut Vec<Diagnostic>,
     snapshot: &'a AnalysisSnapshot,
     sites: &'a mut Vec<ClassSite>,
-    component_calls: &'a [P<Node>],
 }
 
 fn jsx_parts(node: P<Node>) -> Option<(P<Node>, P<Node>)> {
@@ -202,227 +191,7 @@ fn intrinsic(tag: P<Node>) -> bool {
         && (tag.text().starts_with(|c: char| c.is_ascii_lowercase()) || tag.text().contains('-'))
 }
 
-fn collect_component_calls(node: P<Node>, calls: &mut Vec<P<Node>>) {
-    if node.kind() == Kind::CallExpression {
-        calls.push(node);
-    }
-    if let Some((tag, _)) = jsx_parts(node)
-        && !intrinsic(tag)
-    {
-        calls.push(node);
-    }
-    node.for_each_child(&mut |child| {
-        collect_component_calls(child, calls);
-        false
-    });
-}
-
 impl Check<'_> {
-    fn is_override(&self, checker: &mut Checker, expression: P<Node>) -> bool {
-        self.override_identity(checker, expression, 0)
-    }
-
-    fn override_identity(&self, checker: &mut Checker, expression: P<Node>, depth: usize) -> bool {
-        if depth > 32 {
-            return false;
-        }
-        let expression = ast::skip_parentheses(expression);
-        let ty = checker.get_type_at_location(expression);
-        if let Some(marker) = checker.get_property_of_type(ty, "__xcssOverrideHelper__") {
-            let marker = checker.get_type_of_symbol_exported(marker);
-            if marker.flags().intersects(TypeFlags::BooleanLiteral)
-                && matches!(
-                    marker.as_literal_type().value(),
-                    Some(LiteralValue::Boolean(true))
-                )
-                && !checker
-                    .get_signatures_of_type_exported(ty, SignatureKind::Call)
-                    .is_empty()
-            {
-                return true;
-            }
-        }
-        let inner = match expression.kind() {
-            Kind::AsExpression => Some(expression.as_as_expression().expression()),
-            Kind::SatisfiesExpression => Some(expression.as_satisfies_expression().expression()),
-            Kind::NonNullExpression => Some(expression.as_non_null_expression().expression()),
-            Kind::Identifier => checker
-                .get_symbol_at_location_exported(expression)
-                .and_then(|mut symbol| {
-                    if symbol.flags().intersects(SymbolFlags::Alias) {
-                        symbol = checker.get_aliased_symbol(symbol);
-                    }
-                    symbol
-                        .value_declaration()
-                        .filter(|&d| const_variable(d))
-                        .and_then(|d| d.as_variable_declaration().initializer())
-                }),
-            _ => None,
-        };
-        inner.is_some_and(|inner| self.override_identity(checker, inner, depth + 1))
-    }
-
-    fn override_site(&mut self, checker: &mut Checker, node: P<Node>) {
-        let call = node.as_call_expression();
-        if !self.static_helper_callee(checker, call.expression(), 0) {
-            self.diagnostics.push(Diagnostic::error("XC-013", self.id, self.range(call.expression()), message![Part::code("override()"), " requires a direct binding or module namespace access; dynamic callee evaluation is not supported."]));
-            return;
-        }
-        let args = call.arguments().nodes();
-        let level = if args.len() == 1 {
-            Some("1".into())
-        } else if args.len() == 2 {
-            let value = ast::skip_parentheses(args[1]);
-            if value.kind() != Kind::NumericLiteral {
-                None
-            } else {
-                value
-                    .text()
-                    .replace('_', "")
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|n| n.is_finite() && *n > 0.0 && n.fract() == 0.0)
-                    .map(|n| format!("{n:.0}"))
-            }
-        } else {
-            None
-        };
-        let Some(level) = level else {
-            self.diagnostics.push(Diagnostic::error(
-                "XC-010",
-                self.id,
-                args.get(1).map_or(self.range(node), |&n| self.range(n)),
-                message![
-                    Part::code("override()"),
-                    " specificity must be a positive integer literal."
-                ],
-            ));
-            return;
-        };
-        let Some(&input) = args.first() else {
-            return;
-        };
-        let input_type = checker.get_type_at_location(input);
-        if alternatives(&input_type).iter().any(|t| {
-            t.flags()
-                .intersects(TypeFlags::Nullable | TypeFlags::BooleanLike)
-        }) {
-            self.diagnostics.push(Diagnostic::error(
-                "XC-011",
-                self.id,
-                self.range(input),
-                xcss_source::diagnostic_message![
-                    Part::code("override()"),
-                    " requires a non-null XCSS ",
-                    xcss_source::DiagnosticPart::code("ClassName"),
-                    " value."
-                ],
-            ));
-            return;
-        }
-        let origins = self.expression_origins(checker, input, 0);
-        if origins.as_ref().is_some_and(|s| s.is_empty()) {
-            return;
-        }
-        let Some(origins) =
-            origins.filter(|s| !s.is_empty() && s.iter().all(|o| o.variant_label.is_none()))
-        else {
-            self.diagnostics.push(Diagnostic::error(
-                "XC-011",
-                self.id,
-                self.range(input),
-                xcss_source::diagnostic_message![
-                    Part::code("override()"),
-                    " requires a traceable XCSS ",
-                    xcss_source::DiagnosticPart::code("ClassName"),
-                    " value."
-                ],
-            ));
-            return;
-        };
-        if origins.iter().any(|o| o.overridden) {
-            self.diagnostics.push(Diagnostic::error(
-                "XC-012",
-                self.id,
-                self.range(input),
-                message![
-                    Part::code("override()"),
-                    " cannot be applied to an already-overridden value."
-                ],
-            ));
-            return;
-        }
-        self.sites.push(ClassSite {
-            props: false,
-            range: self.range(node),
-            argument: Some(self.range(input)),
-            level: Some(level),
-            origins,
-        });
-    }
-
-    fn static_helper_callee(
-        &self,
-        checker: &mut Checker,
-        expression: P<Node>,
-        depth: usize,
-    ) -> bool {
-        if depth > 32 {
-            return false;
-        }
-        let expression = ast::skip_parentheses(expression);
-        match expression.kind() {
-            Kind::Identifier => true,
-            Kind::AsExpression => self.static_helper_callee(
-                checker,
-                expression.as_as_expression().expression(),
-                depth + 1,
-            ),
-            Kind::SatisfiesExpression => self.static_helper_callee(
-                checker,
-                expression.as_satisfies_expression().expression(),
-                depth + 1,
-            ),
-            Kind::NonNullExpression => self.static_helper_callee(
-                checker,
-                expression.as_non_null_expression().expression(),
-                depth + 1,
-            ),
-            Kind::PropertyAccessExpression => self.module_namespace(
-                checker,
-                expression.as_property_access_expression().expression(),
-                depth + 1,
-            ),
-            Kind::ElementAccessExpression => {
-                let access = expression.as_element_access_expression();
-                ast::is_string_literal_like(access.argument_expression())
-                    && self.module_namespace(checker, access.expression(), depth + 1)
-            }
-            _ => false,
-        }
-    }
-
-    fn module_namespace(&self, checker: &mut Checker, expression: P<Node>, depth: usize) -> bool {
-        if depth > 32 || expression.kind() != Kind::Identifier {
-            return false;
-        }
-        let Some(symbol) = checker.get_symbol_at_location_exported(expression) else {
-            return false;
-        };
-        if symbol
-            .declarations()
-            .iter()
-            .any(|d| d.kind() == Kind::NamespaceImport)
-        {
-            return true;
-        }
-        symbol
-            .value_declaration()
-            .filter(|&d| const_variable(d))
-            .and_then(|d| d.as_variable_declaration().initializer())
-            .is_some_and(|v| self.module_namespace(checker, v, depth + 1))
-    }
-
     fn variant_site(&mut self, range: TextRange, origins: BTreeSet<ClassOrigin>) {
         let mut origins: BTreeSet<_> = origins
             .into_iter()
@@ -431,10 +200,7 @@ impl Check<'_> {
         if origins.is_empty() {
             return;
         }
-        let existing = self
-            .sites
-            .iter()
-            .position(|s| s.level.is_none() && s.range == range);
+        let existing = self.sites.iter().position(|s| s.range == range);
         if let Some(index) = existing {
             origins.extend(self.sites[index].origins.iter().cloned());
         }
@@ -452,8 +218,6 @@ impl Check<'_> {
             self.sites.push(ClassSite {
                 props: false,
                 range,
-                argument: None,
-                level: None,
                 origins,
             });
         }
@@ -566,36 +330,6 @@ impl Check<'_> {
         origins
     }
 
-    fn parameter_origins(
-        &self,
-        checker: &mut Checker,
-        parameter: P<Node>,
-        depth: usize,
-    ) -> Option<BTreeSet<ClassOrigin>> {
-        if depth > 64 {
-            return None;
-        }
-        let function = parameter.parent()?;
-        let index = function.parameters().iter().position(|&p| p == parameter)?;
-        let mut origins = BTreeSet::new();
-        let mut found = false;
-        for &call in self
-            .component_calls
-            .iter()
-            .filter(|c| c.kind() == Kind::CallExpression)
-        {
-            if checker.get_resolved_signature_exported(call).declaration() == Some(function) {
-                found = true;
-                origins.extend(self.trace_expression_origins(
-                    checker,
-                    *call.arguments().get(index)?,
-                    depth + 1,
-                )?);
-            }
-        }
-        found.then_some(origins)
-    }
-
     fn visit(
         &mut self,
         checker: &mut Checker,
@@ -648,58 +382,6 @@ impl Check<'_> {
             self.attributes(checker, attributes, "xVars");
             self.attributes(checker, attributes, "xClass");
         }
-        if node.kind() == Kind::CallExpression
-            && self.is_override(checker, node.as_call_expression().expression())
-        {
-            self.override_site(checker, node);
-        }
-        if matches!(
-            node.kind(),
-            Kind::Identifier | Kind::PropertyAccessExpression
-        ) && self.is_override(checker, node)
-        {
-            let mut value = node;
-            let mut parent = node.parent();
-            while parent.is_some_and(|p| {
-                matches!(
-                    p.kind(),
-                    Kind::ParenthesizedExpression
-                        | Kind::AsExpression
-                        | Kind::SatisfiesExpression
-                        | Kind::NonNullExpression
-                )
-            }) {
-                value = parent.unwrap();
-                parent = value.parent();
-            }
-            if let Some(parent) = parent {
-                let allowed = match parent.kind() {
-                    Kind::CallExpression => parent.as_call_expression().expression() == value,
-                    Kind::VariableDeclaration => true,
-                    Kind::ImportSpecifier
-                    | Kind::ExportSpecifier
-                    | Kind::ImportClause
-                    | Kind::NamespaceImport => true,
-                    Kind::TypeQuery => true,
-                    Kind::PropertyAccessExpression => {
-                        parent.as_property_access_expression().name() == node
-                    }
-                    _ => false,
-                };
-                if !allowed {
-                    self.diagnostics.push(Diagnostic::error(
-                        "XC-013",
-                        self.id,
-                        self.range(node),
-                        message![
-                            Part::code("override()"),
-                            " must be called directly or through a statically identifiable alias."
-                        ],
-                    ));
-                }
-            }
-        }
-
         node.for_each_child(&mut |child| {
             self.visit(checker, child, javascript);
             false
@@ -742,11 +424,7 @@ impl Check<'_> {
                             let origins = self.variant_types(checker, ty, 0);
                             let range = self.range(expression);
                             self.variant_site(range, origins);
-                            if let Some(site) = self
-                                .sites
-                                .iter_mut()
-                                .find(|s| s.range == range && s.level.is_none())
-                            {
+                            if let Some(site) = self.sites.iter_mut().find(|s| s.range == range) {
                                 site.props = true;
                             }
                             continue;
@@ -787,295 +465,6 @@ impl Check<'_> {
         }
     }
 
-    fn expression_origins(
-        &self,
-        checker: &mut Checker,
-        expression: P<Node>,
-        depth: usize,
-    ) -> Option<BTreeSet<ClassOrigin>> {
-        self.trace_expression_origins(checker, expression, depth)
-            .or_else(|| {
-                let ty = checker.get_type_at_location(expression);
-                self.origins(checker, ty)
-            })
-    }
-
-    fn trace_expression_origins(
-        &self,
-        checker: &mut Checker,
-        expression: P<Node>,
-        depth: usize,
-    ) -> Option<BTreeSet<ClassOrigin>> {
-        if depth > 64 {
-            return None;
-        }
-        let expression = ast::skip_parentheses(expression);
-        let access = match expression.kind() {
-            Kind::PropertyAccessExpression => {
-                let access = expression.as_property_access_expression();
-                Some((access.expression(), access.name()))
-            }
-            Kind::ElementAccessExpression => {
-                let access = expression.as_element_access_expression();
-                Some((access.expression(), access.argument_expression()))
-            }
-            _ => None,
-        };
-        if let Some((receiver, key)) = access
-            && (expression.kind() == Kind::PropertyAccessExpression
-                || ast::is_string_literal_like(key))
-            && let Some(module) = styles_module(checker, self.snapshot, receiver)
-            && !self
-                .snapshot
-                .module_interface(&module)?
-                .classes
-                .contains(key.text())
-        {
-            // The member diagnostic owns this failure; retain the slot without
-            // inventing a class origin for an export that does not exist.
-            return Some(BTreeSet::new());
-        }
-        if expression.kind() == Kind::AsExpression {
-            return self.expression_origins(
-                checker,
-                expression.as_as_expression().expression(),
-                depth + 1,
-            );
-        }
-        if expression.kind() == Kind::CallExpression {
-            let call = expression.as_call_expression();
-            if self.is_override(checker, call.expression()) {
-                let origins = self.expression_origins(
-                    checker,
-                    *call.arguments().nodes().first()?,
-                    depth + 1,
-                )?;
-                return Some(
-                    origins
-                        .into_iter()
-                        .map(|mut o| {
-                            o.overridden = true;
-                            o
-                        })
-                        .collect(),
-                );
-            }
-            let declaration = checker
-                .get_resolved_signature_exported(expression)
-                .declaration()?;
-            let body = declaration.body()?;
-            let mut returns = Vec::new();
-            if body.kind() == Kind::Block {
-                collect_returns(body, &mut returns);
-            } else {
-                returns.push(body);
-            }
-            let mut origins = BTreeSet::new();
-            for value in returns {
-                origins.extend(self.expression_origins(checker, value, depth + 1)?);
-            }
-            return (!origins.is_empty()).then_some(origins);
-        }
-        let ty = checker.get_type_at_location(expression);
-        let trace_first = matches!(
-            expression.kind(),
-            Kind::Identifier | Kind::ConditionalExpression | Kind::BinaryExpression
-        ) || expression.kind() == Kind::PropertyAccessExpression
-            && access.is_some_and(|(receiver, _)| {
-                component_parameter(checker, receiver, depth + 1).is_some()
-            });
-        if !trace_first && let Some(origins) = self.origins(checker, ty) {
-            return Some(origins);
-        }
-        match expression.kind() {
-            Kind::NonNullExpression => self.expression_origins(
-                checker,
-                expression.as_non_null_expression().expression(),
-                depth + 1,
-            ),
-            Kind::ConditionalExpression => {
-                let conditional = expression.as_conditional_expression();
-                let mut origins =
-                    self.expression_origins(checker, conditional.when_true(), depth + 1)?;
-                origins.extend(self.expression_origins(
-                    checker,
-                    conditional.when_false(),
-                    depth + 1,
-                )?);
-                Some(origins)
-            }
-            Kind::BinaryExpression => {
-                let binary = expression.as_binary_expression();
-                match binary.operator_token().kind() {
-                    Kind::AmpersandAmpersandToken => {
-                        let left = checker.get_type_at_location(binary.left());
-                        if !left
-                            .flags()
-                            .intersects(TypeFlags::BooleanLike | TypeFlags::Nullable)
-                        {
-                            return None;
-                        }
-                        self.expression_origins(checker, binary.right(), depth + 1)
-                    }
-                    Kind::BarBarToken | Kind::QuestionQuestionToken => {
-                        let mut origins =
-                            self.expression_origins(checker, binary.left(), depth + 1)?;
-                        origins.extend(self.expression_origins(
-                            checker,
-                            binary.right(),
-                            depth + 1,
-                        )?);
-                        Some(origins)
-                    }
-                    _ => None,
-                }
-            }
-            Kind::Identifier => {
-                let mut symbol = checker.get_symbol_at_location_exported(expression)?;
-                if symbol.flags().intersects(SymbolFlags::Alias) {
-                    symbol = checker.get_aliased_symbol(symbol);
-                }
-                let declaration = symbol.value_declaration()?;
-                match declaration.kind() {
-                    Kind::VariableDeclaration if const_variable(declaration) => {
-                        let value = declaration.as_variable_declaration().initializer()?;
-                        self.expression_origins(checker, value, depth + 1)
-                    }
-                    Kind::Parameter => self.parameter_origins(checker, declaration, depth + 1),
-                    Kind::BindingElement => {
-                        let binding = declaration.as_binding_element();
-                        let owner = declaration.parent()?.parent()?;
-                        let parameter = match owner.kind() {
-                            Kind::Parameter => owner,
-                            Kind::VariableDeclaration if const_variable(owner) => {
-                                component_parameter(
-                                    checker,
-                                    owner.as_variable_declaration().initializer()?,
-                                    depth + 1,
-                                )?
-                            }
-                            _ => return None,
-                        };
-                        let name = binding.property_name().or_else(|| binding.name())?;
-                        let mut origins = self.component_prop(
-                            checker,
-                            parameter.parent()?,
-                            name.text(),
-                            depth + 1,
-                        )?;
-                        if let Some(default) = binding.initializer() {
-                            origins.extend(self.expression_origins(checker, default, depth + 1)?);
-                        }
-                        Some(origins)
-                    }
-                    _ => None,
-                }
-            }
-            Kind::PropertyAccessExpression => {
-                let access = expression.as_property_access_expression();
-                let declaration = component_parameter(checker, access.expression(), depth + 1)?;
-                self.component_prop(
-                    checker,
-                    declaration.parent()?,
-                    access.name().text(),
-                    depth + 1,
-                )
-            }
-            _ => None,
-        }
-    }
-
-    fn component_prop(
-        &self,
-        checker: &mut Checker,
-        component: P<Node>,
-        name: &str,
-        depth: usize,
-    ) -> Option<BTreeSet<ClassOrigin>> {
-        if depth > 64 {
-            return None;
-        }
-        let mut origins = BTreeSet::new();
-        let mut found = false;
-        for &call in self.component_calls {
-            if checker.get_resolved_signature_exported(call).declaration() != Some(component) {
-                continue;
-            }
-            found = true;
-            if call.kind() == Kind::CallExpression {
-                let value = *call.arguments().first()?;
-                let ty = checker.get_type_at_location(value);
-                let property = checker.get_property_of_type(ty, name)?;
-                if let Some(declaration) = property
-                    .value_declaration()
-                    .filter(|d| d.kind() == Kind::PropertyAssignment)
-                {
-                    origins.extend(self.trace_expression_origins(
-                        checker,
-                        declaration.as_property_assignment().initializer(),
-                        depth + 1,
-                    )?);
-                } else {
-                    let parameter = component_parameter(checker, value, depth + 1)?;
-                    origins.extend(self.component_prop(
-                        checker,
-                        parameter.parent()?,
-                        name,
-                        depth + 1,
-                    )?);
-                }
-                continue;
-            }
-            let Some((_, attributes)) = jsx_parts(call) else {
-                continue;
-            };
-            for &node in attributes
-                .as_jsx_attributes()
-                .properties()
-                .nodes()
-                .iter()
-                .rev()
-            {
-                match node.kind() {
-                    Kind::JsxAttribute if node.as_jsx_attribute().name().text() == name => {
-                        if let Some(value) = node.as_jsx_attribute().initializer() {
-                            let value = value.as_jsx_expression().expression()?;
-                            origins.extend(self.expression_origins(checker, value, depth + 1)?);
-                        }
-                        break;
-                    }
-                    Kind::JsxSpreadAttribute => {
-                        let value = node.as_jsx_spread_attribute().expression();
-                        let ty = checker.get_type_at_location(value);
-                        if let Some(property) = checker.get_property_of_type(ty, name) {
-                            let ty = checker.get_type_of_symbol_exported(property);
-                            let resolved = if let Some(origins) = self.origins(checker, ty) {
-                                origins
-                            } else if let Some(declaration) = property.value_declaration()
-                                && declaration.kind() == Kind::PropertyAssignment
-                            {
-                                self.expression_origins(
-                                    checker,
-                                    declaration.as_property_assignment().initializer(),
-                                    depth + 1,
-                                )?
-                            } else {
-                                let parameter = component_parameter(checker, value, depth + 1)?;
-                                self.component_prop(checker, parameter.parent()?, name, depth + 1)?
-                            };
-                            origins.extend(resolved);
-                            if !property.flags().intersects(SymbolFlags::Optional) {
-                                break;
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        found.then_some(origins)
-    }
-
     fn origins(&self, checker: &mut Checker, ty: P<Type>) -> Option<BTreeSet<ClassOrigin>> {
         let ty = constraint(checker, ty);
         let mut result = BTreeSet::new();
@@ -1099,7 +488,6 @@ impl Check<'_> {
                             module: module.clone(),
                             class: class.clone(),
                             variant_label: Some(class.clone()),
-                            overridden: false,
                         });
                     }
                 }
@@ -1120,7 +508,6 @@ impl Check<'_> {
                         module,
                         class: class.into(),
                         variant_label: None,
-                        overridden: false,
                     });
                 }
             }
@@ -1359,29 +746,6 @@ fn const_variable(node: P<Node>) -> bool {
             .is_some_and(|parent| parent.flags().intersects(NodeFlags::Const))
 }
 
-fn component_parameter(
-    checker: &mut Checker,
-    expression: P<Node>,
-    depth: usize,
-) -> Option<P<Node>> {
-    if depth > 64 {
-        return None;
-    }
-    let expression = ast::skip_parentheses(expression);
-    let declaration = checker
-        .get_symbol_at_location_exported(expression)?
-        .value_declaration()?;
-    match declaration.kind() {
-        Kind::Parameter => Some(declaration),
-        Kind::VariableDeclaration if const_variable(declaration) => component_parameter(
-            checker,
-            declaration.as_variable_declaration().initializer()?,
-            depth + 1,
-        ),
-        _ => None,
-    }
-}
-
 fn alternatives(ty: &P<Type>) -> &[P<Type>] {
     if ty.is_union() {
         ty.as_union_type().types()
@@ -1416,24 +780,6 @@ fn accepts(checker: &mut Checker, kind: &ValueType, expected: P<Type>, actual: P
         }
         checker.is_type_assignable_to(ty, expected)
     })
-}
-
-fn collect_returns(node: P<Node>, out: &mut Vec<P<Node>>) {
-    if node.kind() == Kind::ReturnStatement {
-        if let Some(value) = node.as_return_statement().expression() {
-            out.push(value);
-        }
-        return;
-    }
-    node.for_each_child(&mut |child| {
-        if !matches!(
-            child.kind(),
-            Kind::ArrowFunction | Kind::FunctionExpression | Kind::FunctionDeclaration
-        ) {
-            collect_returns(child, out);
-        }
-        false
-    });
 }
 
 fn imported_modules(

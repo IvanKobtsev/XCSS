@@ -112,8 +112,6 @@ fn run() -> Result<(), String> {
         .map(|(id, path)| (id.clone(), path.to_string_lossy().replace('\\', "/")))
         .collect();
     let snapshot = host.snapshot();
-    let mut override_uses =
-        BTreeMap::<FileId, BTreeMap<String, std::collections::BTreeSet<String>>>::new();
     let mut injected_variables = Default::default();
     let project_config = xcss_resolver::ProjectConfig::load(&root)?;
     if let Some(config) = project_arg.or_else(|| {
@@ -153,18 +151,6 @@ fn run() -> Result<(), String> {
                     diagnostic.location.file.0, diagnostic.code, diagnostic.message
                 );
             }
-            for site in plan.sites.values().flatten() {
-                if let Some(level) = &site.level {
-                    for origin in &site.origins {
-                        override_uses
-                            .entry(origin.module.clone())
-                            .or_default()
-                            .entry(origin.class.clone())
-                            .or_default()
-                            .insert(level.clone());
-                    }
-                }
-            }
         }
     }
     let utilities_path = output.with_extension("utils.css");
@@ -174,7 +160,6 @@ fn run() -> Result<(), String> {
         &GenerateOptions {
             include_globals: true,
             injected_variables,
-            override_uses,
             asset_resolutions: asset_options.asset_resolutions,
             output_paths,
             source_root: Some(root.to_string_lossy().replace('\\', "/")),

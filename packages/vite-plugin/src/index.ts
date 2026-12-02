@@ -135,7 +135,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       for (const warning of classPlan?.diagnostics.filter(item => item.severity === 'warning' && item.moduleId === file) ?? []) {
         this.warn({ message: warning.message, id, loc: { file: id, line: warning.line, column: warning.column - 1 } })
       }
-      const diagnostic = classPlan?.diagnostics.find(item => ['XC-001', 'XC-002', 'XC-003', 'XC-009', 'XC-010', 'XC-011', 'XC-012', 'XC-013'].includes(item.code) && item.moduleId === file)
+      const diagnostic = classPlan?.diagnostics.find(item => ['XC-001', 'XC-002', 'XC-003', 'XC-009'].includes(item.code) && item.moduleId === file)
       if (diagnostic) this.error({ message: diagnostic.message, id, loc: { file: id, line: diagnostic.line, column: diagnostic.column - 1 } })
       const sites = classPlan?.sites.filter(site => site.moduleId === file) ?? []
       if (!sites.length) {
@@ -145,10 +145,8 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       }
       const imports = new Set<string>()
       const modules = new Map<string, NativeArtifact>()
-      let apply = '__xcssApplyOverride'
       let variants = '__xcssResolveVariants'
       let variantProps = '__xcssResolveVariantProps'
-      while (code.includes(apply)) apply += '_'
       while (code.includes(variants)) variants += '_'
       while (code.includes(variantProps)) variantProps += '_'
       const edits = sites.map(site => {
@@ -162,10 +160,9 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
           let specifier = normalizePath(relative(dirname(id), fileFor(origin.moduleId)))
           if (!specifier.startsWith('.')) specifier = './' + specifier
           imports.add(specifier)
-          const base = module.classes[origin.className]
-          const output = site.level ? module.overrides[origin.className]?.[site.level] : base
-          if (output === undefined) this.error('Missing XCSS override output for ' + origin.className)
-          return [origin.variantLabel ?? base, output]
+          const output = module.classes[origin.className]
+          if (output === undefined) this.error('Missing XCSS class output for ' + origin.className)
+          return [origin.variantLabel ?? output, output]
         })
         return { ...site, entries }
       })
@@ -174,15 +171,15 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
         const outer = candidates.filter(edit => !candidates.some(parent => parent !== edit && parent.start <= edit.start && parent.end >= edit.end))
         let result = code.slice(start, end)
         for (const edit of outer.sort((a,b) => b.start - a.start)) {
-          const value = edit.level ? render(edit.argumentStart!, edit.argumentEnd!, edit) : render(edit.start, edit.end, edit)
-          const replacement = (edit.level ? apply : edit.props ? variantProps : variants) + '(' + value + ', ' + JSON.stringify(edit.entries) + ')'
+          const value = render(edit.start, edit.end, edit)
+          const replacement = (edit.props ? variantProps : variants) + '(' + value + ', ' + JSON.stringify(edit.entries) + ')'
           result = result.slice(0, edit.start - start) + replacement + result.slice(edit.end - start)
         }
         return result
       }
       let output = render(0, code.length)
       if (/\.[jt]sx$/i.test(id)) output = (framework === 'solid' ? transformSolid(output, id) : transformReact(output, id))?.code ?? output
-      const helperImport = 'import { applyOverride as ' + apply + ', resolveVariants as ' + variants + ', resolveVariantProps as ' + variantProps + ' } from "@cross-css/vite";'
+      const helperImport = 'import { resolveVariants as ' + variants + ', resolveVariantProps as ' + variantProps + ' } from "@cross-css/vite";'
       return { code: globalImport() + output + '\n' + helperImport + '\n' + [...imports].map(path => 'import ' + JSON.stringify(path) + ';').join('\n'), map: null }
     },
     async resolveId(source, importer, options) {

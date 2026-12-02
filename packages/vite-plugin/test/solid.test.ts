@@ -22,8 +22,6 @@ test('Solid compiler accepts XCSS in development and production', async () => {
   const css = outputs.flatMap(output => 'output' in output ? output.output.flatMap(file => file.type === 'asset' && file.fileName.endsWith('.css') ? [file.source] : []) : []).join('\n')
   expect(css).toContain('box_000')
   expect(css).not.toContain('box_001')
-  expect(css).toContain('box_000_override_2')
-  expect(css).toContain('#_#_')
 }, compilerTimeout)
 
 test('Solid bindings stay reactive and hide XCSS metadata', () => {

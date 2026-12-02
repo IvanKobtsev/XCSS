@@ -206,7 +206,6 @@ moduleId: string
 css: string
 sourceMap: string
 classes: Record<string, string>
-overrides: Record<string, Record<string, string>>
 customProperties: Record<string, string>
 cssVars: Record<string, string>
 stylesheetDependencies: Array<string>
@@ -254,9 +253,6 @@ props: boolean
 moduleId: string
 start: number
 end: number
-argumentStart?: number
-argumentEnd?: number
-level?: string
 origins: Array<NativeClassOrigin>
 }
 

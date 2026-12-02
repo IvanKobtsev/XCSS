@@ -52,8 +52,8 @@
       "import": "./dist/solidjs.js"
     },
     ".": {
-      "types": "./dist/override.d.ts",
-      "import": "./dist/override.js"
+      "types": "./dist/variants.d.ts",
+      "import": "./dist/variants.js"
     }
   },
   "files": [
