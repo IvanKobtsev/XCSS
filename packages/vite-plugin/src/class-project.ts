@@ -22,6 +22,9 @@ export function classProject(config: string, idFor: (file: string) => string) {
     ts.flattenDiagnosticMessageText(error.messageText, '\n')).join('\n'))
   const compilerHost = ts.createCompilerHost(parsed.options)
   compilerHost.readFile = readFile
+  // The native project's memory filesystem has no symlinks. Keep dependencies
+  // at their importable paths rather than pnpm's real .pnpm store paths.
+  compilerHost.realpath = file => file
   const program = ts.createProgram({
     rootNames: parsed.fileNames,
     options: parsed.options,

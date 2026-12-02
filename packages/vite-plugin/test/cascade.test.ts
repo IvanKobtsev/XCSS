@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, createServer } from 'vite'
@@ -7,14 +7,19 @@ import xcss from '../src/index.js'
 import { createCssId } from '../src/internal.js'
 import { compilerTimeout } from './integration-timeouts.js'
 
-async function fixture() {
+async function fixture(linked = false) {
   const parent = fileURLToPath(new URL('../../../target/vite-cascade-tests/', import.meta.url))
   await mkdir(parent, { recursive: true })
   const root = await mkdtemp(join(parent, 'project-'))
-  const packageRoot = join(root, 'node_modules/@cross-css/vite')
+  const packageLink = join(root, 'node_modules/@cross-css/vite')
+  const packageRoot = linked ? join(root, '.pnpm-store/vite') : packageLink
   await mkdir(join(packageRoot, 'dist'), { recursive: true })
   await copyFile(fileURLToPath(new URL('../package.json', import.meta.url)), join(packageRoot, 'package.json'))
   await copyFile(fileURLToPath(new URL('../src/types.ts', import.meta.url)), join(packageRoot, 'dist/types.d.ts'))
+  if (linked) {
+    await mkdir(join(root, 'node_modules/@cross-css'), { recursive: true })
+    await symlink(packageRoot, packageLink, process.platform === 'win32' ? 'junction' : 'dir')
+  }
   await writeFile(join(root, 'tsconfig.json'), '{"compilerOptions":{"strict":true,"jsx":"react","module":"esnext","moduleResolution":"bundler"},"include":["*.tsx"]}')
   await writeFile(join(root, 'entry.js'), 'import("./app.tsx")')
   await writeFile(join(root, 'button.xcss'), '.root.root { color: red; }')
@@ -69,8 +74,8 @@ it('resolves typed component passes through path aliases and barrel exports', as
   } finally { await server.close() }
 }, compilerTimeout)
 
-it('tracks composed ClassName props through wrappers in development and production', async () => {
-  const root = await fixture()
+it('tracks composed ClassName props from linked packages in development and production', async () => {
+  const root = await fixture(true)
   await writeFile(join(root, 'submit.xcss'), '.root { color: green; }')
   await writeFile(join(root, 'app.tsx'), `
 import type { ClassName } from '@cross-css/vite/types';
