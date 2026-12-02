@@ -1,5 +1,5 @@
 import type {} from 'react'
-import type { XClass } from '../types.js'
+import type { ClassName } from '../types.js'
 import { clsx } from './clsx.js'
 
 type XVars = Readonly<Record<string, string | number | undefined>>
@@ -8,11 +8,11 @@ type XVars = Readonly<Record<string, string | number | undefined>>
 declare module 'react' {
   interface HTMLAttributes<T> {
     xVars?: XVars | null | undefined
-    xClass?: XClass
+    xClass?: ClassName
   }
   interface SVGAttributes<T> {
     xVars?: XVars | null | undefined
-    xClass?: XClass
+    xClass?: ClassName
   }
 }
 
@@ -23,7 +23,7 @@ export function normalizeProps(type: unknown, props: unknown): unknown {
   }
   const { xVars, xClass, ...rest } = props as {
     xVars?: XVars | null
-    xClass?: XClass
+    xClass?: ClassName
     style?: object
     className?: string
   }

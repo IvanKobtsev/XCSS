@@ -1,15 +1,15 @@
 import type { JSX } from '@solidjs/web'
 import { normalizeProps } from './react/props.js'
-import type { XClass } from './types.js'
+import type { ClassName } from './types.js'
 
 declare module '@solidjs/web/jsx-runtime' {
   namespace JSX {
     interface HTMLAttributes<T> {
-      xClass?: XClass
+      xClass?: ClassName
       xVars?: Readonly<Record<string, string | number | undefined>> | null
     }
     interface SVGAttributes<T> {
-      xClass?: XClass
+      xClass?: ClassName
       xVars?: Readonly<Record<string, string | number | undefined>> | null
     }
   }

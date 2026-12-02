@@ -66,7 +66,10 @@ passes its own classes to the preceding component. Pass `className` to custom
 components declaring that prop; `xClass` normalization applies to intrinsic
 elements.
 
-The checker follows the XCSS class brand through type aliases and optional props.
+`ClassName` accepts clsx compositions, including nested arrays, conditional values,
+and object maps. Individual `styles.*` exports remain branded strings. The checker
+follows the XCSS class marker through type aliases and optional props, tracing
+class origins and forwarded props inside compositions.
 Plain `string` and untyped destinations do not create dependencies. Forwarding
 through a wrapper adds no level and follows the particular prop's destinations.
 Hooks and ordinary function calls create no dependency edges. External components

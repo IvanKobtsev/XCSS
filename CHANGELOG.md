@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: merge `XClass` into `ClassName` and remove the `XClass` export. `ClassName` now accepts all clsx inputs, including nested arrays, and preserves component cascade tracking. Replace `XClass` imports with `ClassName`; individual `styles.*` exports remain branded strings, but a general `ClassName` value is no longer necessarily a string.
+
 - Breaking: remove `@provided`; `cssVars` now exports every non-global variable used or declared in the module. `@vars` names remain suffixed and other names stay unchanged.
 - Automatically include `*.global.xcss` files before module CSS, preserving global class and keyframe names. Root custom properties in these files establish project-wide variables.
 - Infer undeclared variable contracts from CSS use sites, support module-wide `(--name as type)` annotations, and add suppressible variable warnings XC-506 through XC-510. Recognize `xVars` injections from any importing TSX file.

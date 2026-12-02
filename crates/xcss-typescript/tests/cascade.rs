@@ -15,7 +15,7 @@ import { styles as s } from './submit.xcss';
 import { styles as f } from './form.xcss';
 import { styles as o } from './other.xcss';
 import { styles as shared } from './shared.xcss';
-type ClassName = string & { readonly __xcssClassName__: true };
+type ClassName = null | undefined | ((string | number | boolean | readonly ClassName[] | Readonly<Record<string, any>>) & { readonly __xcssClassName__?: true });
 declare global { namespace JSX { interface IntrinsicElements { div: any } } }
 declare function hook(value: unknown): void;
 "#;
@@ -46,6 +46,41 @@ function Form() { hook(f.root); return <div><Button className={f.root}/><Submit 
         (level(&p, "button"), level(&p, "submit"), level(&p, "form")),
         (0, 1, 2)
     );
+}
+
+#[test]
+fn composed_class_props_track_nested_arrays_aliases_and_forwarding() {
+    let p = plan(
+        r#"
+type Classes = ClassName;
+declare const active: boolean;
+function Button(props: { class?: Classes }) { return <div xClass={[b.root, props.class]}/>; }
+function SubmitButton(props: { class?: Classes }) { return <Button class={[s.root, [props.class, active && 'global'], null]}/>; }
+function Wrapper(props: { class?: Classes }) { return <SubmitButton {...props}/>; }
+function Form() { const classes: Classes = [[f.root], false, undefined, 1, { global: active }]; return <Wrapper {...{ class: classes }}/>; }
+"#,
+    );
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert_eq!(
+        (level(&p, "button"), level(&p, "submit"), level(&p, "form")),
+        (0, 1, 2)
+    );
+}
+
+#[test]
+fn unmarked_composition_and_untyped_props_do_not_rank() {
+    let p = plan(
+        r#"
+type Unmarked = string | number | boolean | null | undefined | readonly Unmarked[] | Readonly<Record<string, any>>;
+function Text(props: { class?: string }) { return <div xClass={b.root}/>; }
+function Composition(props: { class?: Unmarked }) { return <div xClass={s.root}/>; }
+function Any(props: { class?: any }) { return <div xClass={o.root}/>; }
+function Unknown(props: { class?: unknown }) { return <div xClass={shared.root}/>; }
+function Form() { return <div><Text class={f.root}/><Composition class={[f.root]}/><Any class={f.root}/><Unknown class={f.root}/></div>; }
+"#,
+    );
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert_eq!(level(&p, "form"), 0);
 }
 #[test]
 fn forwarding_is_per_prop_and_does_not_increment() {

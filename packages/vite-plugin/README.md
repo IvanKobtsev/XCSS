@@ -181,12 +181,31 @@ Shared class types are available from `@cross-css/vite/types` for both React and
 Solid JS:
 
 ```ts
-import type { ClassName, XClass } from '@cross-css/vite/types'
+import type { ClassName } from '@cross-css/vite/types'
 ```
 
 Breaking change: `ClassName` is no longer exported from `@cross-css/vite/react`
 or `@cross-css/vite/solidjs`. Update those type imports to use `/types`.
 Framework-specific JSX augmentations still load from `/react` and `/solidjs`.
+
+`ClassName` accepts all clsx inputs, including global strings, numbers, booleans,
+object maps, nullish values, and nested mutable or readonly arrays. Use it for
+component props that compose or forward classes so the compiler can track their
+cascade dependencies:
+
+```tsx
+export function Button(props: { class?: ClassName }) {
+  return <button xClass={[styles.button, props.class]} />
+}
+
+export function SubmitButton(props: { class?: ClassName }) {
+  return <Button class={[styles.submitButton, props.class]} />
+}
+```
+
+Breaking change: `XClass` has been removed; replace its imports and annotations
+with `ClassName`. Individual `styles.*` exports remain branded strings, while a
+`ClassName` composition is no longer guaranteed to be a string.
 
 ## Shared utilities
 

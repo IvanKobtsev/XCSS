@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { Compiler } from '../index.js'
 
@@ -6,7 +7,7 @@ const config = { path: 'tsconfig.json', text: '{"compilerOptions":{"strict":true
 const prelude = `
 import { styles as b } from './button.xcss';
 import { styles as f } from './form.xcss';
-type ClassName = string & { readonly __xcssClassName__: true };
+${readFileSync(new URL('../../vite-plugin/src/types.ts', import.meta.url), 'utf8')}
 declare global { namespace JSX { interface IntrinsicElements { div: any } } }
 `
 test('native plans drive every compilation path and stale levels are cleared', () => {
@@ -15,7 +16,7 @@ test('native plans drive every compilation path and stale levels are cleared', (
   c.setFile('form.xcss', 1, '.root { @:paint; }')
   const plan = c.planClassUsage(config.path, [config, { path: 'app.tsx', text: prelude + `
 function Button(props: { className?: ClassName }) { return <div xClass={[b.root, props.className]}/>; }
-function Form() { return <Button className={f.root}/>; }
+function Form() { return <Button className={[[f.root], false, 'global']}/>; }
 ` }])
   assert.deepEqual(plan.diagnostics, [])
   assert.deepEqual(plan.cascadeLevels, { 'button.xcss': 0, 'form.xcss': 1 })
@@ -36,8 +37,8 @@ test('native rejects style cycles without producing artifacts', () => {
   c.setFile('button.xcss', 1, '.root { color: red; }')
   c.setFile('form.xcss', 1, '.root { color: blue; }')
   const plan = c.planClassUsage(config.path, [config, { path: 'app.tsx', text: prelude + `
-function Button(props: { className?: ClassName }) { return <Form className={b.root}/>; }
-function Form(props: { className?: ClassName }) { return <Button className={f.root}/>; }
+function Button(props: { className?: ClassName }) { return <Form className={[b.root, props.className]}/>; }
+function Form(props: { className?: ClassName }) { return <Button className={[[f.root], props.className]}/>; }
 ` }])
   assert.equal(plan.diagnostics.filter(d => d.code === 'XC-010').length, 2)
   for (const result of [c.compile('form.xcss'), c.compileUtilities(['form.xcss']), c.compileGlobals()]) {

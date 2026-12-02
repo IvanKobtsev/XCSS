@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, createServer } from 'vite'
@@ -11,6 +11,10 @@ async function fixture() {
   const parent = fileURLToPath(new URL('../../../target/vite-cascade-tests/', import.meta.url))
   await mkdir(parent, { recursive: true })
   const root = await mkdtemp(join(parent, 'project-'))
+  const packageRoot = join(root, 'node_modules/@cross-css/vite')
+  await mkdir(join(packageRoot, 'dist'), { recursive: true })
+  await copyFile(fileURLToPath(new URL('../package.json', import.meta.url)), join(packageRoot, 'package.json'))
+  await copyFile(fileURLToPath(new URL('../src/types.ts', import.meta.url)), join(packageRoot, 'dist/types.d.ts'))
   await writeFile(join(root, 'tsconfig.json'), '{"compilerOptions":{"strict":true,"jsx":"react","module":"esnext","moduleResolution":"bundler"},"include":["*.tsx"]}')
   await writeFile(join(root, 'entry.js'), 'import("./app.tsx")')
   await writeFile(join(root, 'button.xcss'), '.root.root { color: red; }')
@@ -21,7 +25,7 @@ async function fixture() {
 function source(cycle = false) { return `
 import { styles as b } from './button.xcss';
 import { styles as f } from './form.xcss';
-type ClassName = string & { readonly __xcssClassName__: true };
+import type { ClassName } from '@cross-css/vite/types';
 declare global { namespace JSX { interface IntrinsicElements { div: any } } }
 export function Button(props: { className?: ClassName }) { return ${cycle ? '<Form className={b.root}/>' : '<div xClass={[b.root, props.className]}/>'}; }
 export function Form(props: { className?: ClassName }) { return <Button className={f.root}/>; }
@@ -55,7 +59,7 @@ it('replans dev CSS after TSX changes and rejects cycles', async () => {
 it('resolves typed component passes through path aliases and barrel exports', async () => {
   const root = await fixture()
   await writeFile(join(root, 'tsconfig.json'), '{"compilerOptions":{"strict":true,"jsx":"react","module":"esnext","moduleResolution":"bundler","paths":{"@ui":["./barrel.ts"]}},"include":["*.tsx"]}')
-  await writeFile(join(root, 'button.tsx'), `import { styles } from './button.xcss'; type ClassName = string & { readonly __xcssClassName__: true }; export function Button(props: { className?: ClassName }) { return <div xClass={[styles.root, props.className]}/>; }`)
+  await writeFile(join(root, 'button.tsx'), `import { styles } from './button.xcss'; import type { ClassName } from '@cross-css/vite/types'; export function Button(props: { className?: ClassName }) { return <div xClass={[styles.root, props.className]}/>; }`)
   await writeFile(join(root, 'barrel.ts'), 'export { Button as Wrapped } from "./button";')
   await writeFile(join(root, 'app.tsx'), `import { Wrapped } from '@ui'; import { styles } from './form.xcss'; export function Form() { return <Wrapped className={styles.root}/>; }`)
   const server = await createServer({ root, configFile: false, logLevel: 'silent', plugins: [xcss()], server: { middlewareMode: true } })
@@ -63,4 +67,32 @@ it('resolves typed component passes through path aliases and barrel exports', as
     const result = await server.pluginContainer.load(createCssId(join(root, 'form.xcss').replaceAll('\\', '/')))
     expect(typeof result === 'string' ? result : result?.code).toMatch(/@layer layer-1\s*\{/)
   } finally { await server.close() }
+}, compilerTimeout)
+
+it('tracks composed ClassName props through wrappers in development and production', async () => {
+  const root = await fixture()
+  await writeFile(join(root, 'submit.xcss'), '.root { color: green; }')
+  await writeFile(join(root, 'app.tsx'), `
+import type { ClassName } from '@cross-css/vite/types';
+import { styles as b } from './button.xcss';
+import { styles as s } from './submit.xcss';
+import { styles as f } from './form.xcss';
+export function Button(props: { class?: ClassName }) { return <button xClass={[b.root, props.class]}/>; }
+export function SubmitButton(props: { class?: ClassName }) { return <Button class={[s.root, [props.class, false]]}/>; }
+export function Wrapper(props: { class?: ClassName }) { return <SubmitButton {...props}/>; }
+export function Form() { const classes: ClassName = [[f.root], 'global', null]; return <Wrapper class={classes}/>; }
+`)
+  const config = { root, configFile: false as const, logLevel: 'silent' as const, plugins: [xcss()] }
+  const server = await createServer({ ...config, server: { middlewareMode: true } })
+  try {
+    for (const [file, level] of [['button', 0], ['submit', 1], ['form', 2]] as const) {
+      const css = await server.pluginContainer.load(createCssId(join(root, `${file}.xcss`).replaceAll('\\', '/')))
+      expect(typeof css === 'string' ? css : css?.code).toMatch(new RegExp(`@layer layer-${level}\\s*\\{`))
+    }
+  } finally { await server.close() }
+  const result = await build({ ...config, plugins: [xcss()], resolve: { alias: { '@cross-css/vite/react': fileURLToPath(new URL('../src/react/index.ts', import.meta.url)) } }, build: { write: false, minify: false, cssMinify: false, rollupOptions: { input: join(root, 'entry.js') } } })
+  const outputs = (Array.isArray(result) ? result : [result]).flatMap(result => 'output' in result ? result.output : [])
+  const css = outputs.flatMap(o => o.type === 'asset' && o.fileName.endsWith('.css') ? [String(o.source)] : []).join('\n')
+  expect(css).toContain('@layer layer-0, layer-1, layer-2;')
+  for (const level of [0, 1, 2]) expect(css).toMatch(new RegExp(`@layer layer-${level}\\s*\\{`))
 }, compilerTimeout)

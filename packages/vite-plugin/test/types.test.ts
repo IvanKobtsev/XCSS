@@ -4,10 +4,11 @@ import { expect, it } from 'vitest'
 import { compilerTimeout } from './integration-timeouts.js'
 
 function consumer(source: string, moduleResolution = ts.ModuleResolutionKind.NodeNext) {
-  const file = fileURLToPath(new URL('./types-consumer.ts', import.meta.url))
+  const file = fileURLToPath(new URL('./types-consumer.tsx', import.meta.url))
   const options: ts.CompilerOptions = {
     noEmit: true,
     strict: true,
+    jsx: ts.JsxEmit.Preserve,
     target: ts.ScriptTarget.ESNext,
     module: moduleResolution === ts.ModuleResolutionKind.NodeNext ? ts.ModuleKind.NodeNext : ts.ModuleKind.ESNext,
     moduleResolution,
@@ -32,17 +33,36 @@ it.each([
   ['Bundler', ts.ModuleResolutionKind.Bundler],
 ] as const)('resolves shared class types without framework declarations under %s', (_, resolution) => {
   const program = consumer(`
-    import type { ClassName, XClass } from '@cross-css/vite/types';
+    import type { ClassName } from '@cross-css/vite/types';
     import { styles } from './Button.xcss';
     const name: ClassName = styles.button;
-    const classes: XClass = [name, false, null, undefined] as const;
-    const text: string = name;
-    // @ts-expect-error Ordinary strings are not branded stylesheet classes.
-    const invalid: ClassName = 'button';
+    declare const external: string;
+    declare const condition: boolean;
+    declare const number: number;
+    const classes: ClassName = [name, [external, condition && name], false, null, undefined] as const;
+    const mutable: ClassName[] = [external, number, condition, { [styles.button]: condition }];
+    const composition: ClassName = mutable;
+    const text: string = styles.button;
+    // @ts-expect-error Compositions are not necessarily strings.
+    const invalid: string = classes;
+    declare global { namespace JSX { interface IntrinsicElements { button: { xClass?: ClassName } } } }
+    export function Button(props: { class?: ClassName }) {
+      return <button xClass={[styles.Button, props.class]} />;
+    }
+    export function SubmitButton(props: { class?: ClassName }) {
+      return <Button class={[styles.SubmitButton, props.class]} />;
+    }
   `, resolution)
   expect(ts.getPreEmitDiagnostics(program).map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
   expect(program.getSourceFiles().map(file => file.fileName.replaceAll('\\', '/'))
     .filter(path => /\/(?:@types\/react|react|solid-js|@solidjs)\//.test(path))).toEqual([])
+}, compilerTimeout)
+
+it('removes the former XClass export', () => {
+  const program = consumer(`import type { XClass } from '@cross-css/vite/types';`)
+  const diagnostics = ts.getPreEmitDiagnostics(program)
+  expect(diagnostics.map(d => d.code)).toEqual([2305])
+  expect(ts.flattenDiagnosticMessageText(diagnostics[0].messageText, '\n')).toContain('XClass')
 }, compilerTimeout)
 
 it('requires shared class type imports to use the neutral entry point', () => {
@@ -51,6 +71,6 @@ it('requires shared class type imports to use the neutral entry point', () => {
     import type { ClassName as SolidClassName } from '@cross-css/vite/solidjs';
   `)
   const diagnostics = ts.getPreEmitDiagnostics(program)
-  expect(diagnostics.map(d => d.code)).toEqual([2305, 2305])
+  expect(diagnostics.map(d => d.code)).toEqual([2305, 2459])
   expect(diagnostics.every(d => ts.flattenDiagnosticMessageText(d.messageText, '\n').includes('ClassName'))).toBe(true)
 }, compilerTimeout)

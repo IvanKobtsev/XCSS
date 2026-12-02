@@ -1,3 +1,7 @@
-export type ClassName = string & { readonly __xcssClassName__: true }
-
-export type XClass = string | number | boolean | null | undefined | readonly XClass[] | Readonly<Record<string, any>>
+// The optional marker identifies composition props to the cascade planner without
+// requiring callers to attach metadata to ordinary clsx inputs.
+export type ClassName =
+  | null
+  | undefined
+  | ((string | number | boolean | readonly ClassName[] | Readonly<Record<string, any>>)
+    & { readonly __xcssClassName__?: true })
