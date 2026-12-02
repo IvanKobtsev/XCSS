@@ -409,6 +409,7 @@ impl Compiler {
         entry: String,
         minify: Option<bool>,
         bundle: Option<bool>,
+        omit_layer_order: Option<bool>,
     ) -> NativeCompilation {
         let snapshot = self.host.snapshot();
         if self.class_diagnostics.iter().any(|d| d.code == "XC-010") {
@@ -428,6 +429,7 @@ impl Compiler {
                 planned_names: self.assets.planned_names.clone(),
                 minify: minify.unwrap_or(false),
                 bundle: bundle.unwrap_or(false),
+                omit_layer_order: omit_layer_order.unwrap_or(false),
                 ..GenerateOptions::default()
             },
         );

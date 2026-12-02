@@ -324,5 +324,5 @@ export declare class Compiler {
  setResolution(importer: string, specifier: string, target?: string | undefined | null): void
  compileUtilities(entries: Array<string>): NativeCompilation
  compileGlobals(): NativeCompilation
- compile(entry: string, minify?: boolean | undefined | null, bundle?: boolean | undefined | null): NativeCompilation
+ compile(entry: string, minify?: boolean | undefined | null, bundle?: boolean | undefined | null, omitLayerOrder?: boolean | undefined | null): NativeCompilation
 }

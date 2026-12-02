@@ -37,6 +37,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
   const globalCssId = () => normalizePath(join(root, '__xcss_globals__.css'))
   const globalImport = () => [...sources.keys()].some(id => id.toLowerCase().endsWith('.global.xcss')) ? 'import ' + JSON.stringify(globalCssId()) + ';\n' : ''
   const utilityCssId = () => normalizePath(join(root, '__xcss_utils.css'))
+  const layerCssId = () => normalizePath(join(root, '__xcss_layers.css'))
   const invalidate = (server: ViteDevServer) => {
     projectVersion++
     sync = undefined
@@ -45,6 +46,8 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
     if (globals) server.moduleGraph.invalidateModule(globals)
     const shared = server.moduleGraph.getModuleById(utilityCssId())
     if (shared) server.moduleGraph.invalidateModule(shared)
+    const layers = server.moduleGraph.getModuleById(layerCssId())
+    if (layers) server.moduleGraph.invalidateModule(layers)
   }
   async function synchronize(version: number) {
     configFiles = new Set(compiler.configureProject(root))
@@ -197,7 +200,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       return { code: globalImport() + output + '\n' + helperImport + '\n' + [...imports].map(path => 'import ' + JSON.stringify(path) + ';').join('\n'), map: null }
     },
     async resolveId(source, importer, options) {
-      if (source === globalCssId() || source === utilityModuleId || source === utilityCssId()) return source
+      if (source === globalCssId() || source === utilityModuleId || source === utilityCssId() || source === layerCssId()) return source
       if (parseVirtualId(source)) return source
       if (!isCrossCssId(source)) return null
       const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
@@ -207,6 +210,12 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       return virtual?.id ?? null
     },
     async load(id) {
+      if (id === layerCssId()) {
+        await ensureSynchronized()
+        const max = Math.max(0, ...Object.values(classPlan?.cascadeLevels ?? {}))
+        const order = Array.from({ length: max + 1 }, (_, level) => 'layer-' + level)
+        return { code: '@layer ' + order.join(', ') + ';\n', map: null, moduleSideEffects: true }
+      }
       if (id === globalCssId()) {
         await ensureSynchronized()
         reportSharedWarnings(warning => this.warn(warning))
@@ -251,7 +260,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       }
       for (const module of sources.keys()) this.addWatchFile(fileFor(module))
       const entry = idFor(virtual.sourcePath)
-      const result = compiler.compile(entry, false, virtual.kind === 'bundle')
+      const result = compiler.compile(entry, false, virtual.kind === 'bundle', virtual.kind !== 'bundle' && virtual.mode === 'module')
       const artifacts = resultFor(result, error => this.error(error))
       for (const diagnostic of result.diagnostics) if (diagnostic.severity === 'warning') this.warn({ message: diagnostic.message, id: fileFor(diagnostic.moduleId) })
       const artifact = artifacts.get(entry)
@@ -272,7 +281,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
         return { code: 'export default ' + JSON.stringify(base + path) + ';', map: null }
       }
       if (virtual.mode !== 'module') return { code: 'export { default } from ' + JSON.stringify(createCssId(virtual.sourcePath, true, virtual.mode)) + ';', map: null }
-      const imports: string[] = []
+      const imports: string[] = ['import ' + JSON.stringify(layerCssId()) + ';']
       if (virtual.kind === 'module') {
         const added = !utilityEntries.has(entry)
         utilityEntries.add(entry)
@@ -368,6 +377,8 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       if (globals) affected.add(globals)
       const shared = context.server.moduleGraph.getModuleById(utilityCssId())
       if (shared) affected.add(shared)
+      const layers = context.server.moduleGraph.getModuleById(layerCssId())
+      if (layers) affected.add(layers)
       return [...affected]
     },
   }

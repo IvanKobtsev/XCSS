@@ -39,6 +39,7 @@ struct Statement {
 pub(super) struct Lowerer<'a> {
     pub cascade_level: u32,
     pub cascade_max: u32,
+    pub omit_layer_order: bool,
     unlayered: bool,
     pub snapshot: &'a AnalysisSnapshot,
     pub entry: &'a FileId,
@@ -74,6 +75,7 @@ impl<'a> Lowerer<'a> {
         Self {
             cascade_level: 0,
             cascade_max: 0,
+            omit_layer_order: false,
             unlayered: false,
             snapshot,
             entry,
@@ -183,7 +185,9 @@ impl<'a> Lowerer<'a> {
             .map(|level| format!("layer-{level}"))
             .collect::<Vec<_>>()
             .join(", ");
-        out.push(&format!("@layer {order};\n"), &origin);
+        if !self.omit_layer_order {
+            out.push(&format!("@layer {order};\n"), &origin);
+        }
         let mut layered = false;
         for statement in statements.iter().filter(|s| {
             s.kind != NodeKind::Import && !s.header.text.trim_start().starts_with("@charset ")

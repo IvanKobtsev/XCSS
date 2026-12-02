@@ -81,10 +81,15 @@ of constants alone do not count as consumption. Shared-module outgoing passes
 do not affect ranking. Circular style passing reports `XC-010` with the modules,
 components, and related JSX locations. Forwarding-only cycles do not raise levels.
 
-Every stylesheet declares the complete project order, such as
-`@layer layer-0, layer-1, layer-2;`, before generated layer blocks. Independent and
-lazy stylesheet loading therefore use the same order. Bundles deduplicate these
-preludes. User-authored layers in ordinary modules become sublayers of the
+Vite imports one shared virtual stylesheet establishing the complete project
+order, such as `@layer layer-0, layer-1, layer-2;`, before ordinary module styles.
+It uses the full project plan, including lazy components, and refreshes on project
+changes. Individual module styles contain only their layer blocks. Standalone
+compilation, inline/URL exports, and independently delivered shared utility
+artifacts retain their own ordering preludes. Hosts providing a shared ordering
+sheet can set `GenerateOptions.omit_layer_order` (the fourth argument of native
+`Compiler.compile`) to omit module preludes. Bundles deduplicate preludes.
+User-authored layers in ordinary modules become sublayers of the
 module's level. Global stylesheets remain unlayered.
 
 `ClassUsagePlan.cascade_levels` and native `planClassUsage().cascadeLevels` expose

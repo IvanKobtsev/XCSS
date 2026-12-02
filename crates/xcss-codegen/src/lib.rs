@@ -18,6 +18,9 @@ pub type AssetResolutions = BTreeMap<FileId, BTreeMap<String, Result<String, Str
 
 #[derive(Clone, Debug, Default)]
 pub struct GenerateOptions {
+    /// The host establishes generated layer order before loading module CSS.
+    /// Standalone utility artifacts retain their own ordering prelude.
+    pub omit_layer_order: bool,
     /// Project-wide component cascade plan. Unassigned modules use level zero.
     pub cascade_levels: BTreeMap<FileId, u32>,
     /// Host-owned plan, valid only for the current snapshot.
@@ -233,6 +236,7 @@ pub fn generate(
         lower.asset_resolutions = Some(&options.asset_resolutions);
         lower.cascade_level = options.cascade_levels.get(file).copied().unwrap_or(0);
         lower.cascade_max = options.cascade_levels.values().copied().max().unwrap_or(0);
+        lower.omit_layer_order = options.omit_layer_order;
         lower.utility_output_identity = &utility_identity;
         let mapped = lower.module()?;
         utility_globals.extend(lower.globals.clone());

@@ -27,6 +27,10 @@ function Form() { return <Button className={[[f.root], false, 'global']}/>; }
     assert.match(result.artifacts[0].css, /@layer layer-1\s*\{/)
   }
   const utilities = c.compileUtilities(['button.xcss', 'form.xcss'])
+  const sharedOrder = c.compile('form.xcss', false, false, true)
+  assert.equal(sharedOrder.success, true)
+  assert.doesNotMatch(sharedOrder.artifacts[0].css, /@layer layer-0, layer-1;/)
+  assert.match(sharedOrder.artifacts[0].css, /@layer layer-1\s*\{/)
   assert.match(utilities.utilities.css, /@layer layer-1/)
   c.clearClassUsage()
   assert.doesNotMatch(c.compile('form.xcss').artifacts[0].css, /layer-1/)
