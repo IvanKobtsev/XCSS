@@ -20,7 +20,7 @@ struct TypescriptState {
 mod selectors;
 pub use selectors::{Selector, SelectorPart, Selectors};
 pub use xcss_syntax::Specificity;
-pub use xcss_typescript::{Project as TypeScriptProject, class_usage};
+pub use xcss_typescript::{Project as TypeScriptProject, class_usage, resolve_variants};
 mod css;
 mod warnings;
 pub use warnings::Warning;
@@ -189,6 +189,15 @@ impl LanguageService {
         {
             return cached.clone();
         }
+        let resolutions = xcss_typescript::resolve_variants(
+            &TypeScriptProject {
+                config: self.typescript.config.clone().unwrap_or_default(),
+                files: self.typescript.files.clone(),
+            },
+            &analysis,
+        );
+        self.host.set_variant_resolutions(resolutions);
+        let analysis = self.host.snapshot();
         let snapshot = ServiceSnapshot(
             analysis,
             Arc::new(self.typescript.clone()),
@@ -325,6 +334,20 @@ impl ServiceSnapshot {
         let Some(offset) = self.offset(file, position) else {
             return vec![];
         };
+        for request in self
+            .0
+            .variant_requests()
+            .iter()
+            .filter(|r| r.location.file == *file && r.location.range.contains(offset))
+        {
+            if let Some(definition) = self
+                .0
+                .variant_resolution(request)
+                .and_then(|r| r.definition.as_ref())
+            {
+                return self.location(definition).into_iter().collect();
+            }
+        }
         if let Some((variable, _)) = self.0.variable_at(file, offset).filter(|(v, _)| !v.scoped) {
             return variable
                 .declarations
@@ -440,6 +463,12 @@ impl ServiceSnapshot {
             candidates.push((range, ty, reference.role == ReferenceRole::Declaration, 3));
         }
         for node in parse.tree.descendants() {
+            if let Some(variants) = parse.variants(node) {
+                candidates.push((variants.name_range, 4, true, 2));
+                if let Some(import) = variants.import {
+                    candidates.push((import.name_range, 4, false, 2));
+                }
+            }
             if let Some(declaration) = parse.declaration(node) {
                 let ty = if declaration.property.starts_with("--") {
                     2

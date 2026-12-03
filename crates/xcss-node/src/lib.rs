@@ -81,8 +81,10 @@ impl ToNapiValue for StringMap {
 #[napi(object)]
 pub struct NativeInspection {
     pub imports: Vec<String>,
+    pub variant_sources: Vec<String>,
 }
 
+#[derive(Clone)]
 #[napi(object)]
 pub struct NativeProjectSource {
     pub path: String,
@@ -113,8 +115,10 @@ pub struct NativeClassUsagePlan {
 }
 #[napi]
 pub fn inspect(source: String) -> NativeInspection {
+    let inspection = xcss_core::inspect_project_file(&source);
     NativeInspection {
-        imports: xcss_core::inspect_project_file(&source).imports,
+        imports: inspection.imports,
+        variant_sources: inspection.variant_sources,
     }
 }
 
@@ -125,6 +129,23 @@ pub struct Compiler {
     assets: GenerateOptions,
     host: AnalysisHost,
     class_diagnostics: Vec<Diagnostic>,
+    typescript: xcss_language_service::TypeScriptProject,
+    variants_dirty: bool,
+}
+
+impl Compiler {
+    fn analysis_snapshot(&mut self) -> xcss_core::AnalysisSnapshot {
+        if self.variants_dirty {
+            let snapshot = self.host.snapshot();
+            self.host
+                .set_variant_resolutions(xcss_language_service::resolve_variants(
+                    &self.typescript,
+                    &snapshot,
+                ));
+            self.variants_dirty = false;
+        }
+        self.host.snapshot()
+    }
 }
 #[napi]
 impl Compiler {
@@ -136,6 +157,8 @@ impl Compiler {
             assets: GenerateOptions::default(),
             host: AnalysisHost::new(),
             class_diagnostics: Vec::new(),
+            typescript: Default::default(),
+            variants_dirty: true,
         }
     }
 
@@ -156,6 +179,7 @@ impl Compiler {
                 .map_err(napi::Error::from_reason)?;
         self.assets = GenerateOptions::default();
         self.class_diagnostics.clear();
+        self.variants_dirty = true;
         Ok(self
             .resolver
             .configs
@@ -190,6 +214,29 @@ impl Compiler {
         self.assets.planned_names = None;
     }
 
+    /// Replace the immutable TS project inputs independently of class-usage planning.
+    #[napi]
+    pub fn set_typescript_sources(
+        &mut self,
+        config: Option<String>,
+        sources: Vec<NativeProjectSource>,
+    ) {
+        self.typescript = xcss_language_service::TypeScriptProject {
+            config: config.unwrap_or_default(),
+            files: sources
+                .into_iter()
+                .map(|source| {
+                    let id = FileId(source.path);
+                    let file =
+                        std::sync::Arc::new(xcss_core::SourceFile::new(id.clone(), 0, source.text));
+                    (id, file)
+                })
+                .collect(),
+        };
+        self.variants_dirty = true;
+        self.clear_class_usage();
+    }
+
     #[napi]
     pub fn plan_class_usage(
         &mut self,
@@ -198,7 +245,8 @@ impl Compiler {
     ) -> napi::Result<NativeClassUsagePlan> {
         self.clear_class_usage();
         self.assets.planned_names = None;
-        let snapshot = self.host.snapshot();
+        self.set_typescript_sources(Some(config.clone()), sources.clone());
+        let snapshot = self.analysis_snapshot();
         let project = xcss_language_service::TypeScriptProject {
             config,
             files: sources
@@ -289,6 +337,7 @@ impl Compiler {
         source: String,
     ) -> napi::Result<()> {
         self.clear_class_usage();
+        self.variants_dirty = true;
         self.assets
             .asset_resolutions
             .remove(&FileId(module_id.clone()));
@@ -307,6 +356,7 @@ impl Compiler {
     #[napi]
     pub fn remove_file(&mut self, module_id: String, revision: u32) -> napi::Result<()> {
         self.clear_class_usage();
+        self.variants_dirty = true;
         self.assets
             .asset_resolutions
             .remove(&FileId(module_id.clone()));
@@ -322,7 +372,7 @@ impl Compiler {
     }
     #[napi]
     pub fn compile_utilities(&mut self, entries: Vec<String>) -> NativeCompilation {
-        let snapshot = self.host.snapshot();
+        let snapshot = self.analysis_snapshot();
         if self.class_diagnostics.iter().any(|d| d.code == "XC-010") {
             return convert_compilation(Err(self.class_diagnostics.clone()), &snapshot);
         }
@@ -378,7 +428,7 @@ impl Compiler {
     }
     #[napi]
     pub fn compile_globals(&mut self) -> NativeCompilation {
-        let snapshot = self.host.snapshot();
+        let snapshot = self.analysis_snapshot();
         if self.class_diagnostics.iter().any(|d| d.code == "XC-010") {
             return convert_compilation(Err(self.class_diagnostics.clone()), &snapshot);
         }
@@ -411,7 +461,7 @@ impl Compiler {
         bundle: Option<bool>,
         omit_layer_order: Option<bool>,
     ) -> NativeCompilation {
-        let snapshot = self.host.snapshot();
+        let snapshot = self.analysis_snapshot();
         if self.class_diagnostics.iter().any(|d| d.code == "XC-010") {
             return convert_compilation(Err(self.class_diagnostics.clone()), &snapshot);
         }

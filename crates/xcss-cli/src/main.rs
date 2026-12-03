@@ -111,6 +111,18 @@ fn run() -> Result<(), String> {
         .iter()
         .map(|(id, path)| (id.clone(), path.to_string_lossy().replace('\\', "/")))
         .collect();
+    let preliminary = host.snapshot();
+    let project_config = xcss_resolver::ProjectConfig::load(&root)?;
+    let config_path = project_arg
+        .clone()
+        .unwrap_or_else(|| project_config.tsconfig.clone());
+    if !preliminary.variant_requests().is_empty() {
+        let project = check::class_inputs(&root, &config_path)?;
+        host.set_variant_resolutions(xcss_language_service::resolve_variants(
+            &project,
+            &preliminary,
+        ));
+    }
     let snapshot = host.snapshot();
     let mut injected_variables = Default::default();
     let mut cascade_levels = Default::default();

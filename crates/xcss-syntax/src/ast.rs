@@ -7,6 +7,16 @@ pub struct Variants<'a> {
     pub name: &'a str,
     pub name_range: TextRange,
     pub members: Vec<(&'a str, TextRange)>,
+    pub import: Option<VariantImport<'a>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct VariantImport<'a> {
+    pub name: &'a str,
+    pub name_range: TextRange,
+    /// Quoted source text, retained for lossless formatting.
+    pub source: &'a str,
+    pub source_range: TextRange,
 }
 
 impl ParseResult {
@@ -52,9 +62,32 @@ impl ParseResult {
         if text(0)? != "@"
             || text(1)? != "variants"
             || tokens.get(2)?.kind != TokenKind::Word
-            || text(3)? != ":"
             || !identifier(text(2)?)
         {
+            return None;
+        }
+        if text(3)? == "from" {
+            if tokens.get(4)?.kind != TokenKind::String {
+                return None;
+            }
+            let alias = match tokens.len() {
+                5 => 2,
+                7 if text(5)? == "as" && identifier(text(6)?) => 6,
+                _ => return None,
+            };
+            return Some(Variants {
+                name: text(alias)?,
+                name_range: tokens[alias].range,
+                members: Vec::new(),
+                import: Some(VariantImport {
+                    name: text(2)?,
+                    name_range: tokens[2].range,
+                    source: text(4)?,
+                    source_range: tokens[4].range,
+                }),
+            });
+        }
+        if text(3)? != ":" {
             return None;
         }
         let mut members = Vec::new();
@@ -83,6 +116,7 @@ impl ParseResult {
             name: text(2)?,
             name_range: tokens[2].range,
             members,
+            import: None,
         })
     }
 }

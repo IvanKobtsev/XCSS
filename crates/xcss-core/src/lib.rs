@@ -1,7 +1,8 @@
 //! Public compilation facade. All language semantics live in the engine crates.
 use std::sync::Arc;
 pub use xcss_analysis::{
-    AnalysisHost, AnalysisSnapshot, ModuleInterface, UpdateError, VariableContract,
+    AnalysisHost, AnalysisSnapshot, ExternalVariants, ModuleInterface, UpdateError,
+    VariableContract, VariantRequest, VariantResolutions,
 };
 pub use xcss_codegen::{
     GenerateOptions, GeneratedModule, GeneratedProject, GeneratedUtilities, GeneratedUtilityRule,
@@ -29,6 +30,7 @@ pub struct AssetReference {
 pub struct ProjectInspection {
     pub assets: Vec<AssetReference>,
     pub imports: Vec<String>,
+    pub variant_sources: Vec<String>,
 }
 
 pub fn inspect_project_file(source: &str) -> ProjectInspection {
@@ -38,7 +40,13 @@ pub fn inspect_project_file(source: &str) -> ProjectInspection {
         source,
     )));
     let mut imports = Vec::new();
+    let mut variant_sources = Vec::new();
     for node in parse.tree.descendants() {
+        if let Some(import) = parse.variants(node).and_then(|v| v.import) {
+            variant_sources.push(xcss_syntax::ast::decode_identifier(
+                import.source.trim_matches(['\'', '"']),
+            ));
+        }
         if let Some(import) = parse.injection_import(node) {
             imports.push(import.specifier.to_owned());
         }
@@ -69,7 +77,13 @@ pub fn inspect_project_file(source: &str) -> ProjectInspection {
             range: TextRange::new(token.range.start, close.range.end),
         });
     }
-    ProjectInspection { imports, assets }
+    variant_sources.sort();
+    variant_sources.dedup();
+    ProjectInspection {
+        imports,
+        assets,
+        variant_sources,
+    }
 }
 
 pub fn compile_project(

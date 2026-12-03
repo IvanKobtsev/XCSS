@@ -488,6 +488,14 @@ impl Check<'_> {
                         .variants
                         .get(group)?
                     {
+                        if !self
+                            .snapshot
+                            .module_interface(&module)?
+                            .classes
+                            .contains(class)
+                        {
+                            continue;
+                        }
                         result.insert(ClassOrigin {
                             module: module.clone(),
                             class: class.clone(),

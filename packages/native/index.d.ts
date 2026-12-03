@@ -235,6 +235,7 @@ sourceMap: string
 
 export interface NativeInspection {
 imports: Array<string>
+variantSources: Array<string>
 }
 
 export interface NativeProjectSource {
@@ -318,6 +319,8 @@ export declare class Compiler {
  projectTsconfig(): string
  resolveImport(importer: string, specifier: string): string | null
  clearClassUsage(): void
+/** Replace the immutable TS project inputs independently of class-usage planning. */
+ setTypescriptSources(config: string | undefined | null, sources: Array<NativeProjectSource>): void
  planClassUsage(config: string, sources: Array<NativeProjectSource>): NativeClassUsagePlan
  setFile(moduleId: string, revision: number, source: string): void
  removeFile(moduleId: string, revision: number): void

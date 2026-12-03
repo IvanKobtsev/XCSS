@@ -78,14 +78,18 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
     classError = undefined
     reportedClassWarnings.clear()
     compiler.clearClassUsage()
+    compiler.setTypescriptSources(null, [])
     const classConfig = compiler.projectTsconfig()
     try {
-      await stat(classConfig)
       if (version !== projectVersion) return
       const prefix = '_/'.repeat(normalizePath(root).split('/').length) + '__xcss_project_root__'
       const projectId = (file: string) => posix.join(prefix, idFor(file))
-      const project = classProject(classConfig, projectId)
-      if (project.hasSources) classPlan = compiler.planClassUsage(projectId(classConfig), project.sources)
+      const variantImports = loaded.flatMap(file => inspect(file.source).variantSources.map(specifier => ({ importer: file.filename, specifier })))
+      const project = classProject(classConfig, projectId, variantImports)
+      for (const path of project.watchFiles) configFiles.add(normalizePath(path))
+      if (devServer) devServer.watcher.add(project.watchFiles)
+      compiler.setTypescriptSources(project.hasConfig ? projectId(classConfig) : null, project.sources)
+      if (project.hasConfig && project.hasSources) classPlan = compiler.planClassUsage(projectId(classConfig), project.sources)
     } catch (error) {
       if (version === projectVersion && (error as NodeJS.ErrnoException).code !== 'ENOENT') classError = error instanceof Error ? error : new Error(String(error))
     }

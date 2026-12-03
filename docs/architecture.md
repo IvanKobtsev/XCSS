@@ -32,6 +32,15 @@ Strongly connected components distinguish harmless forwarding loops from style
 passing cycles; the resulting module levels are host-supplied codegen inputs.
 The workspace pins Rust 1.99 for this integration.
 
+Imported `@variants` contracts use a preliminary snapshot to enumerate requests.
+The TypeScript integration resolves them against host-supplied project inputs,
+then returns owned members, locations, dependencies, and advisory failures to
+`AnalysisHost::set_variant_resolutions`. The final snapshot exposes the same
+module interfaces used for inline variants. Hosts must replace these resolutions
+when stylesheet or TypeScript inputs change; the language service and native
+compiler coordinate this automatically. Native callers can supply inputs through
+`Compiler.setTypescriptSources(config, sources)` independently of class planning.
+
 The facade contains no language implementation. Filesystem discovery, alias
 resolution, output writes, CSS delivery, and asset loading belong to adapters.
 The old Sass-backed compiler and shared-partial pipeline have been removed.

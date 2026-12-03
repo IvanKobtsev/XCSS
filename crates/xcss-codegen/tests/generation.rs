@@ -6,6 +6,15 @@ fn id(name: &str) -> FileId {
 }
 
 #[test]
+fn placeholders_are_erased_but_classes_stay_exported() {
+    let result = compile(&[("a.xcss", ".Button { &.selected { @not-implemented; } &.inactive { color: red; } } :global(.pending) { @not-implemented; }")], "a.xcss", &[]).unwrap();
+    let module = &result.modules[0];
+    assert!(module.classes.contains_key("selected"));
+    assert!(!module.css.contains("@not-implemented"));
+    assert!(module.css.contains("color: red"));
+}
+
+#[test]
 fn flattened_lists_keep_branch_specificity_and_declaration_order() {
     let result = compile(&[("a.xcss", ".primary, .override:is(*, #boost) { color: red; &.secondary { color: blue; } color: green; & + & { margin: 1px; } }")], "a.xcss", &[]).unwrap();
     let css = &result.modules[0].css;

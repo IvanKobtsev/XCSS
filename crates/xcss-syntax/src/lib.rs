@@ -36,6 +36,7 @@ pub enum NodeKind {
     Declaration,
     Vars,
     Variants,
+    NotImplemented,
     Variable,
     Constant,
     Injection,
@@ -517,6 +518,7 @@ impl Parser<'_> {
                 "raw" => NodeKind::Raw,
                 "vars" => NodeKind::Vars,
                 "variants" => NodeKind::Variants,
+                "not-implemented" => NodeKind::NotImplemented,
                 "injection" => NodeKind::Injection,
                 "function" => NodeKind::Function,
                 "util" => NodeKind::Util,
@@ -712,6 +714,25 @@ fn validate_fragments(result: &mut ParseResult) {
         let invalid_shape = match node.kind {
             NodeKind::Function => result.function(node).is_none(),
             NodeKind::Variants => node.block.is_some() || result.variants(node).is_none(),
+            NodeKind::NotImplemented => {
+                let tokens: Vec<_> = result
+                    .tokens
+                    .iter()
+                    .filter(|t| {
+                        node.header.contains(t.range.start)
+                            && !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment)
+                    })
+                    .collect();
+                node.block.is_some()
+                    || tokens.len() != 2
+                    || !result.tree.descendants().any(|parent| {
+                        parent.kind == NodeKind::Rule
+                            && parent
+                                .children
+                                .iter()
+                                .any(|child| child.range == node.range)
+                    })
+            }
             NodeKind::Constant => node.block.is_some() || result.constant(node).is_none(),
             NodeKind::Injection | NodeKind::Util => {
                 node.block.is_none()

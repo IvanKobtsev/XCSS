@@ -511,7 +511,8 @@ impl<'a> Lowerer<'a> {
                 | NodeKind::Function
                 | NodeKind::Util
                 | NodeKind::Constant
-                | NodeKind::Variants => {}
+                | NodeKind::Variants
+                | NodeKind::NotImplemented => {}
                 NodeKind::Import if parse.injection_import(node).is_some() => {}
                 NodeKind::Call => {
                     let Some(target) = self.snapshot.resolved_call(file, node) else {

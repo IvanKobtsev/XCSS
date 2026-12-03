@@ -9,6 +9,33 @@ fn parsed(text: &str) -> xcss_syntax::ParseResult {
         text,
     )))
 }
+
+#[test]
+fn imported_variants_and_placeholders() {
+    let p = parsed(
+        "@variants /* export */ Status from './dto.ts' /* alias */ as State; .a { @not-implemented; }",
+    );
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    let v = p.variants(&p.tree.children[0]).unwrap();
+    assert_eq!(v.name, "State");
+    assert_eq!(v.import.unwrap().name, "Status");
+    assert_eq!(
+        p.tree.children[1].children[0].kind,
+        NodeKind::NotImplemented
+    );
+    for source in [
+        "@variants Status from dto.ts;",
+        "@variants Status from './dto.ts' as;",
+        "@variants Status from './dto.ts' extra;",
+        "@variants Status from './dto.ts' {}",
+        "@not-implemented;",
+        ".a { @not-implemented why; }",
+        ".a { @not-implemented {} }",
+        "@media screen { @not-implemented; }",
+    ] {
+        assert!(!parsed(source).diagnostics.is_empty(), "{source}");
+    }
+}
 #[test]
 fn parameter_annotations_retain_full_unions_and_defaults() {
     for keyword in ["injection", "util"] {

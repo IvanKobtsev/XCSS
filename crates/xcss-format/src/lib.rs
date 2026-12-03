@@ -356,6 +356,19 @@ impl Printer<'_> {
                 .iter()
                 .any(|t| node.header.contains(t.range.start) && t.kind == TokenKind::Comment)
         {
+            if let Some(import) = &variants.import {
+                return format!(
+                    "{}@variants {} from {}{}",
+                    self.indent(depth),
+                    import.name,
+                    import.source,
+                    if variants.name_range == import.name_range {
+                        String::new()
+                    } else {
+                        format!(" as {}", variants.name)
+                    }
+                );
+            }
             return format!(
                 "{}@variants {}: {}",
                 self.indent(depth),

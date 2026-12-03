@@ -323,7 +323,13 @@ pub fn generate(
                 .collect(),
             stylesheet_dependencies: Vec::new(),
             native_imports: lower.native_imports.into_iter().collect(),
-            source_dependencies: lower.sources.into_iter().collect(),
+            source_dependencies: lower
+                .sources
+                .into_iter()
+                .chain(snapshot.variant_dependencies(file))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
         });
     }
     let utilities = if utility_rules.is_empty() {

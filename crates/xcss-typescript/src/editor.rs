@@ -123,12 +123,11 @@ impl Scope {
                 .iter()
                 .filter_map(|(file, group)| {
                     let interface = snapshot.module_interface(file)?;
-                    (interface.classes.contains(name)
-                        && interface
-                            .variants
-                            .get(group)?
-                            .iter()
-                            .any(|member| member == name))
+                    (interface
+                        .variants
+                        .get(group)?
+                        .iter()
+                        .any(|member| member == name))
                     .then(|| Symbol::Member(file.clone(), group.clone(), name.into()))
                 })
                 .collect(),
@@ -166,11 +165,6 @@ impl Scope {
                         .and_then(|interface| interface.variants.get(group))
                         .into_iter()
                         .flatten()
-                        .filter(|name| {
-                            snapshot
-                                .module_interface(file)
-                                .is_some_and(|i| i.classes.contains(*name))
-                        })
                         .map(|name| Symbol::Member(file.clone(), group.clone(), name.clone()))
                 })
                 .collect(),

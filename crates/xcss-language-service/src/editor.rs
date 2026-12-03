@@ -213,11 +213,11 @@ impl ServiceSnapshot {
         }
         if let Some(interface) = self.0.module_interface(file) {
             for (group, locations) in &interface.variant_locations {
-                if locations.group.range.contains(offset) {
+                if locations.group.file == *file && locations.group.range.contains(offset) {
                     return vec![ExportedSymbol::Group(file.clone(), group.clone())];
                 }
                 for (name, member) in &locations.members {
-                    if member.range.contains(offset) {
+                    if member.file == *file && member.range.contains(offset) {
                         return vec![ExportedSymbol::Member(
                             file.clone(),
                             group.clone(),

@@ -55,6 +55,22 @@ fn parameter_unions_are_spaced_without_changing_namespace_selectors() {
 fn variant_groups() {
     assert_eq!(
         formatted(
+            "@variants Status   from './dto.ts'  as State;",
+            &FormatOptions::default()
+        ),
+        "@variants Status from './dto.ts' as State;\n"
+    );
+    let imported = formatted(
+        "@variants /* export */ Status from './dto.ts' /* alias */ as State; .a{@not-implemented;}",
+        &FormatOptions::default(),
+    );
+    assert!(
+        imported.contains("/* export */")
+            && imported.contains("/* alias */")
+            && imported.contains("@not-implemented;")
+    );
+    assert_eq!(
+        formatted(
             "@variants Button:.primary,.secondary;",
             &FormatOptions::default()
         ),

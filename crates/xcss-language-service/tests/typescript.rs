@@ -2,6 +2,63 @@ use xcss_language_service::LanguageService;
 use xcss_source::FileId;
 
 #[test]
+fn imported_variants_follow_unsaved_sources_and_keep_old_snapshots() {
+    let mut service = LanguageService::new();
+    let file = FileId("a.xcss".into());
+    let dto = FileId("dto.ts".into());
+    service
+        .set_file(
+            file.clone(),
+            1,
+            "@variants Status from './dto.ts' as State; .a { @not-implemented; } .empty {}".into(),
+        )
+        .unwrap();
+    service
+        .set_typescript_file(dto.clone(), 1, "export type Status = 'a' | 'b';".into())
+        .unwrap();
+    let old = service.snapshot();
+    let diagnostics = old.diagnostics(&file);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0].code, "XC-518");
+    assert_eq!(diagnostics[0].related[0].file, dto);
+    assert_eq!(
+        old.warnings(&file)
+            .iter()
+            .filter(|w| w.code == "XC-503")
+            .count(),
+        1
+    );
+    assert!(old.warnings(&file).iter().all(|w| w.code != "XC-505"));
+    let definition = old.definition(
+        &file,
+        xcss_source::Position {
+            line: 0,
+            character: 12,
+        },
+    );
+    assert_eq!(definition[0].file, dto);
+    service
+        .set_typescript_file(dto.clone(), 2, "export type Status = 'a';".into())
+        .unwrap();
+    assert!(service.snapshot().diagnostics(&file).is_empty());
+    assert_eq!(old.diagnostics(&file).len(), 1);
+    service.remove_typescript_file(&dto, 3).unwrap();
+    assert_eq!(service.snapshot().diagnostics(&file)[0].code, "XC-515");
+    service
+        .set_typescript_file(dto.clone(), 4, "export type Status = 'a';".into())
+        .unwrap();
+    assert!(service.snapshot().diagnostics(&file).is_empty());
+    service
+        .set_file(
+            file.clone(),
+            2,
+            "// @xcss-ignore XC-518\n@variants Status from './dto.ts';".into(),
+        )
+        .unwrap();
+    assert!(service.snapshot().diagnostics(&file).is_empty());
+}
+
+#[test]
 fn revisions_snapshots_unsaved_edits_and_utf16() {
     let mut service = LanguageService::new();
     let xcss = FileId("a.xcss".into());

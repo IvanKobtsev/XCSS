@@ -9,6 +9,47 @@ pub struct ModuleInterface {
     pub class_locations: BTreeMap<String, Vec<Location>>,
     pub variant_locations: BTreeMap<String, VariantLocations>,
     pub variables: BTreeMap<String, VariableContract>,
+    /// Groups whose external contract could not be resolved (permissive TS typing).
+    pub unresolved_variants: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VariantRequest {
+    pub location: Location,
+    pub name: String,
+    pub specifier: String,
+    pub source_range: TextRange,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExternalVariants {
+    pub members: Vec<(String, Location)>,
+    pub definition: Option<Location>,
+    pub dependencies: Vec<FileId>,
+    /// A stable warning code and an explanation supplied by the TS integration.
+    pub warning: Option<(&'static str, String)>,
+}
+
+pub type VariantResolutions = BTreeMap<(FileId, usize), ExternalVariants>;
+
+pub(super) fn requests(db: &Database) -> Vec<VariantRequest> {
+    db.files
+        .iter()
+        .flat_map(|(file, parse)| {
+            parse.tree.children.iter().filter_map(|node| {
+                let import = parse.variants(node)?.import?;
+                Some(VariantRequest {
+                    location: Location {
+                        file: file.clone(),
+                        range: import.name_range,
+                    },
+                    name: decode_identifier(import.name),
+                    specifier: decode_identifier(import.source.trim_matches(['\'', '"'])),
+                    source_range: import.source_range,
+                })
+            })
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -181,6 +222,54 @@ pub(super) fn analyze(db: &mut Database) {
                 },
                 members: BTreeMap::new(),
             };
+            if let Some(import) = &group.import {
+                let resolved = db
+                    .external_variants
+                    .get(&(file.clone(), import.name_range.start))
+                    .cloned();
+                let warning = resolved
+                    .as_ref()
+                    .and_then(|r| r.warning.clone())
+                    .or_else(|| {
+                        resolved.is_none().then(|| {
+                            (
+                                "XC-515",
+                                format!("Cannot resolve variant source {}.", import.source),
+                            )
+                        })
+                    });
+                if let Some((code, message)) = warning {
+                    let range = if code == "XC-515" {
+                        import.source_range
+                    } else {
+                        import.name_range
+                    };
+                    let mut diagnostic = Diagnostic::error(code, &file, range, message);
+                    diagnostic.severity = xcss_source::Severity::Warning;
+                    db.diagnostics.push(diagnostic);
+                    interface.unresolved_variants.insert(name.clone());
+                } else if let Some(resolved) = resolved {
+                    for (member, location) in resolved.members {
+                        if !interface.classes.contains(&member) {
+                            let mut diagnostic = Diagnostic::error(
+                                "XC-518",
+                                &file,
+                                group.name_range,
+                                format!(
+                                    "Imported variant '{member}' has no exported local class in this module."
+                                ),
+                            );
+                            diagnostic.severity = xcss_source::Severity::Warning;
+                            diagnostic.related.push(location.clone());
+                            db.diagnostics.push(diagnostic);
+                        }
+                        if !members.contains(&member) {
+                            members.push(member.clone());
+                            locations.members.insert(member, location);
+                        }
+                    }
+                }
+            }
             for (member, range) in group.members {
                 let member = decode_identifier(member);
                 if members.contains(&member) {

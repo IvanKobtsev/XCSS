@@ -14,6 +14,7 @@ pub struct AnalysisHost {
     generation: u64,
     cached: Option<AnalysisSnapshot>,
     suffix_length: Option<usize>,
+    external_variants: VariantResolutions,
 }
 impl AnalysisHost {
     pub fn new() -> Self {
@@ -71,6 +72,13 @@ impl AnalysisHost {
             .insert((importer, specifier.into()), target);
         self.changed();
     }
+    /// Atomically replace host-resolved TypeScript variant contracts.
+    pub fn set_variant_resolutions(&mut self, resolutions: VariantResolutions) {
+        if self.external_variants != resolutions {
+            self.external_variants = resolutions;
+            self.changed();
+        }
+    }
     fn changed(&mut self) {
         self.generation += 1;
         self.cached = None;
@@ -84,6 +92,7 @@ impl AnalysisHost {
             self.files.clone(),
             &self.resolutions,
             self.suffix_length.unwrap_or(3),
+            &self.external_variants,
         )));
         self.cached = Some(snapshot.clone());
         snapshot
@@ -93,6 +102,22 @@ impl AnalysisHost {
 #[derive(Clone)]
 pub struct AnalysisSnapshot(Arc<Database>);
 impl AnalysisSnapshot {
+    pub fn variant_requests(&self) -> Vec<VariantRequest> {
+        variants::requests(&self.0)
+    }
+    pub fn variant_resolution(&self, request: &VariantRequest) -> Option<&ExternalVariants> {
+        self.0
+            .external_variants
+            .get(&(request.location.file.clone(), request.location.range.start))
+    }
+    pub fn variant_dependencies(&self, file: &FileId) -> BTreeSet<FileId> {
+        self.0
+            .external_variants
+            .iter()
+            .filter(|((owner, _), _)| owner == file)
+            .flat_map(|(_, resolution)| resolution.dependencies.iter().cloned())
+            .collect()
+    }
     /// Standalone ignore comments suppress warnings on the next physical line.
     pub fn warning_suppressed(&self, diagnostic: &Diagnostic) -> bool {
         let Some(parse) = self.syntax(&diagnostic.location.file) else {

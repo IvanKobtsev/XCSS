@@ -15,6 +15,10 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("XC-509", "XC-509", "Conflicting variable types"),
     ("XC-510", "XC-510", "Invalid inferred variable value"),
     ("XC-514", "XC-514", "Shared XCSS module"),
+    ("XC-515", "XC-515", "Unresolved variant source"),
+    ("XC-516", "XC-516", "Missing variant export"),
+    ("XC-517", "XC-517", "Unsupported variant type"),
+    ("XC-518", "XC-518", "Missing variant class"),
     ("binding.ambiguous-function", "XC-216", "Ambiguous function"),
     (
         "binding.ambiguous-injection",

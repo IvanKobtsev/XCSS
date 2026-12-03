@@ -25,7 +25,9 @@ pub use host::{AnalysisHost, AnalysisSnapshot, UpdateError};
 pub use registration::registration_initial_is_independent;
 use types::checked_type;
 pub use types::{DIMENSION_UNITS, VALUE_KINDS, infer_type};
-pub use variants::{ModuleInterface, VariableContract};
+pub use variants::{
+    ExternalVariants, ModuleInterface, VariableContract, VariantRequest, VariantResolutions,
+};
 
 #[derive(Default)]
 struct Database {
@@ -45,6 +47,7 @@ struct Database {
     interfaces: BTreeMap<FileId, ModuleInterface>,
     global_variables: BTreeSet<String>,
     resolutions: BTreeMap<(FileId, String), Option<FileId>>,
+    external_variants: VariantResolutions,
 }
 #[derive(Clone)]
 struct Import {
@@ -202,11 +205,13 @@ fn analyze(
     files: BTreeMap<FileId, Arc<ParseResult>>,
     resolutions: &BTreeMap<(FileId, String), Option<FileId>>,
     suffix_length: usize,
+    external_variants: &VariantResolutions,
 ) -> Database {
     let mut db = Database {
         generation,
         files,
         resolutions: resolutions.clone(),
+        external_variants: external_variants.clone(),
         ..Database::default()
     };
     let mut collected = Collected::default();

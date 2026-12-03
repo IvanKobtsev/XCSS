@@ -12,11 +12,13 @@ use xcss_source::{Diagnostic, FileId, SourceFile};
 mod cascade;
 mod diagnostics;
 mod editor;
+mod variants;
 mod xvars;
 use diagnostics::{
     Issues, VARIANT_GROUP_MARKER, contract_errors, missing_modules, semantic_issues, variant_errors,
 };
 pub use editor::{Completion, EditorIndex, NavigationTarget, Occurrence, Symbol, editor_index};
+pub use variants::resolve_variants;
 pub use xvars::{ClassOrigin, ClassSite, ClassUsagePlan};
 
 const CLASS_NAME: &str = "type ClassName = string & { readonly __xcssClassName__: true };\n";
@@ -51,13 +53,19 @@ pub fn declaration(file: &FileId, interface: &ModuleInterface, precise: bool) ->
     }
     text.push_str("};\ntype Groups = {\n");
     for (group, members) in &interface.variants {
+        let unresolved = interface.unresolved_variants.contains(group);
         let group = quote(group);
-        let values = if precise {
+        let values = if precise && !unresolved {
             let labels = members
                 .iter()
                 .map(|m| quote(m))
                 .collect::<Vec<_>>()
                 .join(" | ");
+            let labels = if labels.is_empty() {
+                "never".to_owned()
+            } else {
+                labels
+            };
             format!(
                 "({labels}) & {{ readonly {VARIANT_GROUP_MARKER}?: {group}; readonly __xcssVariantModule__?: {module} }}"
             )
@@ -166,6 +174,13 @@ fn with_program<T>(
     let mut reasons = errors
         .iter()
         .chain(config.iter().flat_map(|config| &config.errors))
+        .filter(|diagnostic| {
+            diagnostic.code() != 18003
+                || !project
+                    .files
+                    .keys()
+                    .any(|id| id.0.ends_with(".__xcss_variants.ts"))
+        })
         .map(|diagnostic| diagnostic.to_string())
         .collect::<Vec<_>>();
     reasons.sort();
@@ -174,6 +189,16 @@ fn with_program<T>(
         return Err(reasons.join(" "));
     }
     let mut config = config.ok_or_else(|| format!("Could not load '{}'.", project.config))?;
+    for id in project
+        .files
+        .keys()
+        .filter(|id| id.0.ends_with(".__xcss_variants.ts"))
+    {
+        let path = format!("/{}", id.0);
+        if !config.file_names().contains(&path) {
+            config.parsed_config.file_names.push(path);
+        }
+    }
     if let Some(missing) = config
         .file_names()
         .iter()

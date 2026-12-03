@@ -21,6 +21,37 @@ The project's own TS checker sees a permissive string type through
 or `xcss check --project tsconfig.json`. Use the stylesheet's default class
 export to look up the scoped class for a variant name.
 
+Variant contracts can also come from an exported TypeScript enum or finite string
+union:
+
+```xcss
+@variants ButtonStatus from "@/services/someDtos.ts" as Status;
+
+.Button {
+  &.selected { color: green; }
+  &.inactive { @not-implemented; }
+}
+```
+
+Consumers use `Variants<"Status">`; without `as Status`, the group is named
+`ButtonStatus`. String unions and string enums use their string values. Numeric
+enum members use their exact names: `Selected, Inactive` requires `.Selected` and
+`.Inactive` and produces the strings `"Selected" | "Inactive"`. Numeric runtime
+enum values are not translated. Mixed enums follow this rule per member.
+
+Resolution uses the project's tsconfig, including path aliases and re-exports.
+Relative imports work without a tsconfig. Each imported value must have an
+exported local class somewhere in the module; no parent selector is implied.
+Missing files (XC-515), missing exports (XC-516), unsupported types (XC-517), and
+missing classes (XC-518) are warnings and do not fail checking or compilation.
+The complete resolved union remains available when classes are missing. An
+unresolved group temporarily accepts strings until its source can be resolved.
+
+Use `@not-implemented;` directly inside a selector block to record that its styles
+are intentionally pending. It suppresses XC-503 for that selector, satisfies
+variant coverage, preserves class exports, and emits no CSS directive. It takes
+no arguments or block. Empty selectors without the marker still warn.
+
 XCSS extends modern CSS and CSS Modules, not Sass. Native nesting, unknown CSS
 properties and extensible at-rules are accepted. The checker warns about unknown
 at-rule names with XC-505; compilation still preserves extension rules. Native
@@ -316,6 +347,10 @@ These warning codes are stable and never make a check fail:
 | XC-511 | Unused module variable |
 | XC-512 | Unused XCSS constant |
 | XC-513 | Unused XCSS parameter |
+| XC-515 | Unresolved variant source |
+| XC-516 | Missing variant export |
+| XC-517 | Unsupported imported variant type |
+| XC-518 | Missing imported variant class |
 
 XC-511 warns on each `@vars` or vanilla custom property declaration whose
 variable has no reads anywhere in the declaring module. Reads include shorthand

@@ -16,7 +16,11 @@ pub(super) fn class_inputs(
         );
     }
     Ok(xcss_language_service::TypeScriptProject {
-        config: module_id(root, config)?.0,
+        config: if config.is_file() {
+            module_id(root, config)?.0
+        } else {
+            String::new()
+        },
         files,
     })
 }
@@ -58,13 +62,7 @@ pub(super) fn check_project(args: &[String]) -> Result<(), String> {
         xcss_resolver::Resolver::load(root, config.as_ref().map_err(Clone::clone)?.as_deref())?;
     let mut asset_options = GenerateOptions::default();
     let mut paths = Vec::new();
-    discover(
-        root,
-        root,
-        &mut Vec::new(),
-        &mut paths,
-        matches!(config, Ok(Some(_))),
-    )?;
+    discover(root, root, &mut Vec::new(), &mut paths, true)?;
     let (stylesheets, typescript): (Vec<_>, Vec<_>) = paths
         .into_iter()
         .partition(|path| path.extension().is_some_and(|ext| ext == "xcss"));
@@ -106,7 +104,7 @@ pub(super) fn check_project(args: &[String]) -> Result<(), String> {
     let typescript_files = config.as_ref().map_err(Clone::clone).and_then(|config| {
         config
             .as_deref()
-            .map(|path| load_typescript(root, path, typescript, &mut service))
+            .map(|path| load_typescript(root, path, typescript.clone(), &mut service))
             .transpose()
     });
     match typescript_files {
@@ -119,7 +117,23 @@ pub(super) fn check_project(args: &[String]) -> Result<(), String> {
             }
         }
         Err(reason) => eprintln!("Warning: {}", typescript_warning(&reason)),
-        Ok(None) => {}
+        Ok(None) => {
+            // Variant resolution is independent of consumer checking. Invalid or
+            // unreadable external sources leave an advisory unresolved contract.
+            if sources.values().any(|text| {
+                !xcss_core::inspect_project_file(text)
+                    .variant_sources
+                    .is_empty()
+            }) {
+                for path in &typescript {
+                    if let Ok(text) = read_source(path) {
+                        service
+                            .set_typescript_file(module_id(root, path)?, 1, text)
+                            .map_err(|error| format!("{error:?}"))?;
+                    }
+                }
+            }
+        }
     }
     let snapshot = service.snapshot();
     failed |= report(root, &snapshot, sources.keys());

@@ -7,6 +7,71 @@ use std::{
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[test]
+fn imported_variants_warn_without_failing_and_placeholders_are_explicit() {
+    let root = sandbox();
+    fs::write(
+        root.join("a.xcss"),
+        "@variants Status from './dto.ts' as State; .selected { @not-implemented; }",
+    )
+    .unwrap();
+    fs::write(
+        root.join("dto.ts"),
+        "export type Status = 'selected' | 'inactive';",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_xcss"))
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [vec!["check"], vec!["compile", "a.xcss", "-o", "out.css"]] {
+        let output = run(&args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        assert!(stderr.contains("XC-518"), "{stderr}");
+        assert!(
+            !stderr.contains("XC-503") && !stderr.contains("XC-515"),
+            "{stderr}"
+        );
+    }
+    fs::write(root.join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"module":"esnext","moduleResolution":"bundler","paths":{"@/*":["./*"]}},"files":["app.ts"]}"#).unwrap();
+    fs::write(
+        root.join("app.ts"),
+        "import type { Variants } from './a.xcss'; const status: Variants<'State'> = 'wrong';",
+    )
+    .unwrap();
+    fs::write(
+        root.join("a.xcss"),
+        "@variants Status from '@/dto.ts' as State; .selected { @not-implemented; }",
+    )
+    .unwrap();
+    let bad = run(&["check"]);
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("XC-003"));
+    fs::write(
+        root.join("app.ts"),
+        "import type { Variants } from './a.xcss'; const status: Variants<'State'> = 'inactive';",
+    )
+    .unwrap();
+    let good = run(&["check"]);
+    assert!(
+        good.status.success(),
+        "{}",
+        String::from_utf8_lossy(&good.stderr)
+    );
+    fs::remove_file(root.join("dto.ts")).unwrap();
+    let missing = run(&["check"]);
+    assert!(
+        missing.status.success(),
+        "{}",
+        String::from_utf8_lossy(&missing.stderr)
+    );
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("XC-515"));
+}
+
+#[test]
 fn unused_constants_and_parameters_are_advisory_and_suppressible() {
     let root = sandbox();
     fs::write(root.join("a.xcss"), "$constant = 1px;\n// @xcss-ignore xc-512\n$hidden = 2px;\n@function size($unused: length): length => 1px;\n// @xcss-ignore xc-513\n@injection paint($ignored: length) { color: red; }\n").unwrap();
