@@ -27,7 +27,7 @@ fn annotation_type(db: &mut Database, location: &Location, annotation: &str) -> 
     }
     ValueType::union(names.into_iter().map(ValueType::named))
 }
-fn uses(value: &Value, out: &mut Vec<(String, TextRange, TextRange, Option<String>)>) {
+pub(super) fn uses(value: &Value, out: &mut Vec<(String, TextRange, TextRange, Option<String>)>) {
     match &value.kind {
         ValueKind::Annotation {
             value: inner,
@@ -66,7 +66,7 @@ fn uses(value: &Value, out: &mut Vec<(String, TextRange, TextRange, Option<Strin
         _ => {}
     }
 }
-fn intersect(a: &ValueType, b: &ValueType) -> Option<ValueType> {
+pub(super) fn intersect(a: &ValueType, b: &ValueType) -> Option<ValueType> {
     if *a == ValueType::Unknown {
         return Some(b.clone());
     }
@@ -324,7 +324,11 @@ pub(super) fn analyze(db: &mut Database) {
     }
 }
 
-fn root_declarations(parse: &ParseResult, node: &Node, root: bool) -> Vec<(String, Location)> {
+pub(super) fn root_declarations(
+    parse: &ParseResult,
+    node: &Node,
+    root: bool,
+) -> Vec<(String, Location)> {
     if node.kind == NodeKind::Raw {
         return vec![];
     }

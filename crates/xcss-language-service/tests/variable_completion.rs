@@ -33,24 +33,22 @@ fn complete(source: &str) -> Vec<Completion> {
 }
 
 #[test]
-fn value_contexts_offer_complete_lists_without_type_or_prefix_filtering() {
+fn unknown_contexts_offer_complete_lists_without_prefix_filtering() {
     let definitions = "@vars { --gap: length = 2px; } .a { --color: red; width: --external; }";
     for context in [
-        ".b { color: --|; }",
-        ".b { color: --zz|; }",
-        ".b { color: var(|); }",
-        ".b { color: VAR(  |  , red); }",
-        ".b { color: var(|",
-        ".b { color: var(--|",
-        ".b { width: calc(1px + --|); }",
-        ".b { color: var(--missing, --|); }",
-        ".b { color: var(--missing, var(|)); }",
+        ".b { unknown-property: --|; }",
+        ".b { unknown-property: --zz|; }",
+        ".b { unknown-property: var(|); }",
+        ".b { transition: --|; }",
+        ".b { transition: opacity --| linear; }",
+        ".b { border: 1px solid --|; }",
+        ".b { animation: fade --| ease; }",
+        ".b { --custom: --|; }",
         ".b { @:paint(--|); }",
         "$x = --|;",
         "@vars { --initial = --|; }",
         "@function size(): length => --|;",
         "@injection paint($x: length = --|) {}",
-        ".b { width: (--| as length); }",
         "@supports (width: --|) {}",
         "@media (width > --|) {}",
     ] {
@@ -63,6 +61,104 @@ fn value_contexts_offer_complete_lists_without_type_or_prefix_filtering() {
         assert!(!names.contains(&"--zz"), "{context}");
         assert!(items.iter().all(|item| item.kind == "variable"));
     }
+}
+
+#[test]
+fn known_contexts_filter_variables_including_empty_and_unfinished_var_calls() {
+    let definitions = "@vars { --gap: length = 2px; } .a { --color: red; width: --external; unknown-property: --unknown; }";
+    for context in [
+        ".b { color: --|; }",
+        ".b { color: --zz|; }",
+        ".b { color: var(|); }",
+        ".b { color: VAR(  |  , red); }",
+        ".b { color: var(|",
+        ".b { color: var(--|",
+        ".b { color: var(--missing, --|); }",
+        ".b { color: var(--missing, var(|)); }",
+        ".b { COLOR: --| !important; }",
+    ] {
+        let names: Vec<_> = complete(&format!("{definitions} {context}"))
+            .into_iter()
+            .map(|i| i.label)
+            .collect();
+        let expected = if context.contains("--missing") {
+            vec!["--color", "--missing", "--unknown"]
+        } else {
+            vec!["--color", "--unknown"]
+        };
+        assert_eq!(names, expected, "{context}");
+    }
+    for context in [
+        ".b { width: calc(1px + --|); }",
+        ".b { width: (--| as length); }",
+        ".b { transform: translateX(--|); }",
+    ] {
+        let names: Vec<_> = complete(&format!("{definitions} {context}"))
+            .into_iter()
+            .map(|i| i.label)
+            .collect();
+        assert_eq!(names, ["--external", "--gap", "--unknown"], "{context}");
+    }
+    assert!(complete("@vars { --gap = 2px; } .b { color: --|; }").is_empty());
+}
+
+#[test]
+fn compatibility_includes_subtypes_and_requires_all_union_members() {
+    let definitions = "@vars { --length: length; --percent: percentage; --both: length-percentage; --int: integer; --num: number; --time: time; --url: url; --image: image; --transform: transform-function; --transforms: transform-list; } .a { --mixed: 1px; --mixed: red; }";
+    for (property, expected) in [
+        ("width", vec!["--both", "--length", "--percent"]),
+        ("opacity", vec!["--int", "--num", "--percent"]),
+        ("z-index", vec!["--int"]),
+        ("transition-duration", vec!["--time"]),
+        ("background-image", vec!["--image", "--url"]),
+        ("transform", vec!["--transform", "--transforms"]),
+    ] {
+        let names: Vec<_> = complete(&format!("{definitions} .b {{ {property}: --|; }}"))
+            .into_iter()
+            .map(|i| i.label)
+            .collect();
+        assert_eq!(names, expected, "{property}");
+    }
+}
+
+#[test]
+fn edited_use_does_not_change_the_candidate_type() {
+    let names: Vec<_> = complete(".a { width: --external; color: --exter|nal; }")
+        .into_iter()
+        .map(|i| i.label)
+        .collect();
+    assert!(names.is_empty(), "{names:?}");
+}
+
+#[test]
+fn global_types_follow_declarations_shadowing_and_snapshot_revisions() {
+    let (source, position) = marked("@vars { --shadow: length; } .a { color: --|; }");
+    let mut service = LanguageService::new();
+    service.set_file(id("main.xcss"), 1, source).unwrap();
+    service.set_file(id("theme.global.xcss"), 1,
+        ":root { --brand: red; --gap: 2px; --shadow: red; --mixed: red; --unknown: mystery; } @media (dark) { :root { --mixed: 1px; --conditional: blue; } } :root .child { --hidden: red; }".into()).unwrap();
+    let old = service.snapshot();
+    assert_eq!(
+        labels(&old, "main.xcss", position),
+        ["--brand", "--conditional", "--unknown"]
+    );
+    service
+        .set_file(
+            id("theme.global.xcss"),
+            2,
+            ":root { --brand: 1px; --gap: red; --unknown: 1px; }".into(),
+        )
+        .unwrap();
+    assert_eq!(
+        labels(&service.snapshot(), "main.xcss", position),
+        ["--gap"]
+    );
+    assert_eq!(
+        labels(&old, "main.xcss", position),
+        ["--brand", "--conditional", "--unknown"]
+    );
+    service.remove_file(&id("theme.global.xcss"), 3).unwrap();
+    assert!(labels(&service.snapshot(), "main.xcss", position).is_empty());
 }
 
 #[test]
@@ -97,7 +193,7 @@ fn non_reference_contexts_have_no_variable_candidates() {
 #[test]
 fn globals_reuse_root_visibility_and_module_names_are_not_generated_names() {
     let (text, position) = marked(
-        "@vars { --gap = 2px; } :root { --module-root: 3px; } .a { --local: red; width: --external; height: --external; color: --g|; }",
+        "@vars { --gap = 2px; } :root { --module-root: 3px; } .a { --local: red; width: --external; height: --external; unknown-property: --g|; }",
     );
     let mut service = LanguageService::new();
     service.set_file(id("main.xcss"), 1, text).unwrap();

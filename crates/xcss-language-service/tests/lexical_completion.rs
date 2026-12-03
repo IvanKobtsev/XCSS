@@ -29,6 +29,65 @@ fn names(source: &str) -> Vec<(String, String)> {
 }
 
 #[test]
+fn constants_filter_by_the_type_of_the_value_slot() {
+    let definitions = "$color = red; $gap = 2px; $number = 1.5; $integer = 2; $unknown = mystery; $alias = $color;";
+    for (context, expected) in [
+        (".a { color: $|; }", vec!["$alias", "$color", "$unknown"]),
+        (".a { color: $zz|; }", vec!["$alias", "$color", "$unknown"]),
+        (".a { width: $|; }", vec!["$gap", "$unknown"]),
+        (".a { width: calc($| + 1px); }", vec!["$gap", "$unknown"]),
+        (
+            ".a { width: calc($| * 1px); }",
+            vec!["$integer", "$number", "$unknown"],
+        ),
+        (
+            ".a { color: rgb($| 0 0); }",
+            vec!["$integer", "$number", "$unknown"],
+        ),
+        (
+            ".a { color: var(--fallback, rgb($| 0 0)); }",
+            vec!["$integer", "$number", "$unknown"],
+        ),
+        (
+            ".a { width: var(--fallback, calc($| * 1px)); }",
+            vec!["$integer", "$number", "$unknown"],
+        ),
+        (".a { z-index: $|; }", vec!["$integer", "$unknown"]),
+    ] {
+        let actual: Vec<_> = names(&format!("{definitions} {context}"))
+            .into_iter()
+            .map(|(name, kind)| {
+                assert_eq!(kind, "constant");
+                name
+            })
+            .collect();
+        assert_eq!(actual, expected, "{context}");
+    }
+    assert!(complete("$gap = 1px; .a { color: $|; }").is_empty());
+}
+
+#[test]
+fn constants_keep_full_lists_when_the_expected_type_is_unknown() {
+    for context in [
+        ".a { unknown-property: $|; }",
+        ".a { --custom: $|; }",
+        ".a { transition: opacity $| linear; }",
+        ".a { border: 1px solid $|; }",
+        ".a { animation: fade $| ease; }",
+        ".a { width: unknown($|); }",
+        "$initial = $|;",
+        "@vars { --initial = $|; }",
+        "@supports (width: $|) {}",
+    ] {
+        let actual: Vec<_> = names(&format!("$color = red; $gap = 1px; {context}"))
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(actual, ["$color", "$gap"], "{context}");
+    }
+}
+
+#[test]
 fn constants_follow_lexical_scope_and_declaration_order() {
     for source in [
         "$outer = 1px; .a { $local = red; color: $|; } $later = blue;",
@@ -38,18 +97,15 @@ fn constants_follow_lexical_scope_and_declaration_order() {
     ] {
         assert_eq!(
             names(source),
-            [
-                ("$local".into(), "constant".into()),
-                ("$outer".into(), "constant".into())
-            ],
+            [("$local".into(), "constant".into()),],
             "{source}"
         );
     }
     for source in [
         "$outer = 1px; $self = $|; $later = red;",
         "$outer = 1px; .a { $self = $|; }",
-        "$outer = 1px; .a { $hidden = 1px; } .a { color: $|; }",
-        "$outer = 1px; @media (width > 1px) { $hidden = 1px; } .a { color: $|; }",
+        "$outer = 1px; .a { $hidden = 1px; } .a { width: $|; }",
+        "$outer = 1px; @media (width > 1px) { $hidden = 1px; } .a { width: $|; }",
     ] {
         assert_eq!(
             names(source),
@@ -101,15 +157,11 @@ fn callable_bodies_defaults_and_supplied_content_use_their_own_scopes() {
     }
     assert_eq!(
         names("$base = 1px; @injection paint($arg: length) { $inside = 2px; color: $|; }"),
-        [
-            ("$arg".into(), "parameter".into()),
-            ("$base".into(), "constant".into()),
-            ("$inside".into(), "constant".into())
-        ]
+        [("$arg".into(), "parameter".into()),]
     );
     assert_eq!(
         names(
-            "$base = 1px; @injection paint($callee: length) { $hidden = 1px; @content; } .a { $caller = 2px; @:paint(1px) { color: $|; } }"
+            "$base = 1px; @injection paint($callee: length) { $hidden = 1px; @content; } .a { $caller = 2px; @:paint(1px) { width: $|; } }"
         ),
         [
             ("$base".into(), "constant".into()),
@@ -124,7 +176,6 @@ fn dollar_references_work_in_supported_values_and_unfinished_expressions() {
     for context in [
         ".a { width: $|; }",
         ".a { width: calc($| + 1px); }",
-        ".a { color: rgb($| 0 0); }",
         "$next = $|;",
         "@vars { --gap = $|; }",
         ".a { @:paint($|); }",
@@ -218,7 +269,7 @@ fn edits_include_sigil_suffix_escapes_and_original_utf16_ranges() {
 
 #[test]
 fn files_revisions_and_retained_snapshots_are_isolated() {
-    let (source, position) = marked("$local = 1px; .a { color: $|; }");
+    let (source, position) = marked("$local = 1px; .a { width: $|; }");
     let mut service = LanguageService::new();
     service
         .set_file(id("main.xcss"), 1, source.clone())

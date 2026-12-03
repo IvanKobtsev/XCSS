@@ -404,12 +404,18 @@ impl ServiceSnapshot {
         let parse = self.0.syntax(file)?;
         match value_completion(parse, offset) {
             Some(ValueCompletion::Lexical(range)) => {
+                let expected = self.0.expected_property_type(file, range);
                 return Some(
                     self.0
                         .visible_lexical_symbols(file, range)
                         .into_iter()
                         .filter_map(|(name, id)| {
                             let symbol = self.0.symbol(id)?;
+                            if symbol.kind == SymbolKind::Constant
+                                && !expected.accepts(&symbol.value_type)
+                            {
+                                return None;
+                            }
                             Some(xcss_typescript::Completion {
                                 new_text: format!("${}", css_identifier(name.strip_prefix('$')?)),
                                 label: name,
@@ -425,11 +431,13 @@ impl ServiceSnapshot {
                 );
             }
             Some(ValueCompletion::Variable(range)) => {
+                let expected = self.0.expected_property_type(file, range);
                 return Some(
                     self.0
-                        .visible_variables(file, range)
+                        .visible_variables_with_types(file, range)
                         .into_iter()
-                        .map(|name| xcss_typescript::Completion {
+                        .filter(|(_, ty)| expected.accepts(ty))
+                        .map(|(name, _)| xcss_typescript::Completion {
                             new_text: css_identifier(&name),
                             label: name,
                             kind: "variable",

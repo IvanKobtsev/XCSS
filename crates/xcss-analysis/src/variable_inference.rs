@@ -24,6 +24,40 @@ fn lookup(table: &[(&str, usize)], name: &str) -> Option<usize> {
         .ok()
         .map(|i| table[i].1)
 }
+
+/// Completion deliberately does not narrow unordered property values. Stop at
+/// primitive types: their internal grammar does not describe property ordering.
+pub(super) fn unordered(property: &str) -> bool {
+    fn visit(rule: usize, seen: &mut BTreeSet<usize>, depth: usize) -> bool {
+        if depth > 64 {
+            return true;
+        }
+        if !seen.insert(rule) {
+            return false;
+        }
+        match &data::RULES[rule] {
+            Rule::Group(_, "&&" | "||") => true,
+            Rule::Group(terms, " ")
+                if terms.first().is_some_and(
+                    |&id| matches!(data::RULES[id], Rule::Token(token) if token.ends_with('(')),
+                ) =>
+            {
+                false
+            }
+            Rule::Group(terms, _) => terms.iter().any(|&id| visit(id, seen, depth + 1)),
+            Rule::Repeat(id, ..) => visit(*id, seen, depth + 1),
+            Rule::Property(name) => {
+                lookup(data::PROPERTIES, name).is_some_and(|id| visit(id, seen, depth + 1))
+            }
+            Rule::Type(name) if !VALUE_KINDS.contains(name) && !name.ends_with("()") => {
+                lookup(data::TYPES, name).is_some_and(|id| visit(id, seen, depth + 1))
+            }
+            _ => false,
+        }
+    }
+    lookup(data::PROPERTIES, &property.to_ascii_lowercase())
+        .is_some_and(|id| visit(id, &mut BTreeSet::new(), 0))
+}
 impl Matcher<'_> {
     fn run(&mut self, rule: usize, pos: usize, depth: usize) -> Vec<usize> {
         if depth > 64 || self.budget == 0 {

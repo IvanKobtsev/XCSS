@@ -318,6 +318,40 @@ impl AnalysisSnapshot {
         names.into_iter().filter(|name| name.len() > 2).collect()
     }
 
+    /// Expected CSS type at a completion slot, or unknown for ambiguous contexts.
+    pub fn expected_property_type(&self, file: &FileId, editing: TextRange) -> ValueType {
+        self.syntax(file).map_or(ValueType::Unknown, |parse| {
+            completion::expected(parse, editing)
+        })
+    }
+
+    /// Visible authored names and types, excluding the edited use from inference.
+    pub fn visible_variables_with_types(
+        &self,
+        file: &FileId,
+        editing: TextRange,
+    ) -> Vec<(String, ValueType)> {
+        let names = self.visible_variables(file, editing);
+        let mut types = completion::global_types(&self.0);
+        if let Some(interface) = self.module_interface(file)
+            && let Some(parse) = self.syntax(file)
+        {
+            for variable in interface.variables.values() {
+                types.insert(
+                    decode_identifier(parse.slice(variable.location.range)),
+                    completion::variable_type(&self.0, file, variable, editing),
+                );
+            }
+        }
+        names
+            .into_iter()
+            .map(|name| {
+                let ty = types.remove(&name).unwrap_or(ValueType::Unknown);
+                (name, ty)
+            })
+            .collect()
+    }
+
     /// Constants and parameters visible at a reference using lexical binding rules.
     /// Defaults may use earlier parameters, but not themselves or later parameters.
     pub fn visible_lexical_symbols(

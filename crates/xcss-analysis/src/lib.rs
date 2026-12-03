@@ -9,6 +9,7 @@ use xcss_syntax::ast::{Value, ValueKind, decode_identifier};
 use xcss_syntax::{Node, NodeKind, ParseResult, TokenKind};
 
 mod collect;
+mod completion;
 mod constants;
 mod facts;
 mod functions;
