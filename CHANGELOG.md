@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add custom element states through `xState` in React and Solid. Boolean keys use `$:selected`; string union values use qualified selectors such as `$:phase--draft`. Emit module-scoped data attributes, infer state contracts from JSX, and support diagnostics, completion, hover, navigation, references, formatting, and selector specificity.
+
 - Breaking: make module styles the default export and remove `cssVars`. A TS/TSX file connects to one default-imported XCSS module; additional named, type-only, and side-effect imports remain allowed. Use `xVars={{ boxHeight: px(20) }}` with aliases from the connected module. XC-011 reports multiple connections and XC-012 reports `xVars` without a connection. React/Solid mapping and editor completion/navigation use that module.
 
 - Breaking: merge `XClass` into `ClassName` and remove the `XClass` export. `ClassName` now accepts all clsx inputs, including nested arrays, and preserves component cascade tracking. Replace `XClass` imports with `ClassName`; individual `styles.*` exports remain branded strings, but a general `ClassName` value is no longer necessarily a string.

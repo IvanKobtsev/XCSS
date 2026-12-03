@@ -20,6 +20,10 @@ test('Solid compiler accepts XCSS in development and production', async () => {
   const outputs = Array.isArray(result) ? result : [result]
   expect(outputs.some(output => 'output' in output && output.output.some(file => file.type === 'asset' && file.fileName.endsWith('.css')))).toBe(true)
   const css = outputs.flatMap(output => 'output' in output ? output.output.flatMap(file => file.type === 'asset' && file.fileName.endsWith('.css') ? [file.source] : []) : []).join('\n')
+  expect(css).toContain('data-phase--draft-xcss-')
+  expect(css).toContain('data-selected-xcss-')
+  expect(css).not.toContain('$:selected')
+  expect(css).not.toContain('$:phase--draft')
   expect(css).toContain('box_000')
   expect(css).not.toContain('box_001')
 }, compilerTimeout)

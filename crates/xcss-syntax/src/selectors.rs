@@ -7,7 +7,7 @@ pub fn subject_class_selectors(
     parse: &ParseResult,
     node: &Node,
 ) -> Vec<(TextRange, TextRange, String)> {
-    let header = crate::mask_line_comments(parse.slice(node.header));
+    let header = crate::mask_states(&crate::mask_line_comments(parse.slice(node.header)));
     let Ok(list) = ParserBuilder::new(&header)
         .syntax(raffia::Syntax::Css)
         .build()
@@ -47,6 +47,7 @@ pub fn subject_class_selectors(
 }
 pub fn selector_needs_content(text: &str) -> bool {
     let cleaned = crate::mask_line_comments(text);
+    let cleaned = crate::mask_states(&cleaned);
     let text = cleaned.as_str();
     let mut parser = ParserBuilder::new(text).syntax(raffia::Syntax::Css).build();
     parser
@@ -185,7 +186,7 @@ pub fn local_class_names(parse: &ParseResult) -> std::collections::BTreeSet<Stri
 
 /// Whether any selector's subject is explicitly constrained to the document root.
 pub fn targets_root(parse: &ParseResult, node: &Node) -> bool {
-    let header = crate::mask_line_comments(parse.slice(node.header));
+    let header = crate::mask_states(&crate::mask_line_comments(parse.slice(node.header)));
     let Ok(list) = ParserBuilder::new(&header)
         .syntax(raffia::Syntax::Css)
         .build()

@@ -40,6 +40,13 @@ impl ServiceSnapshot {
                 });
             return (!targets.is_empty()).then_some(DefinitionDetails { origin, targets });
         }
+        if let Some(targets) = self.state_definitions(file, offset) {
+            let (_, _, location, _) = self.state_at(file, offset)?;
+            return Some(DefinitionDetails {
+                origin: self.location(&location)?.range,
+                targets,
+            });
+        }
         let index = self.editor_index();
         let mut candidates = index
             .navigation
@@ -372,6 +379,9 @@ impl ServiceSnapshot {
         let Some(offset) = self.offset(file, position) else {
             return Vec::new();
         };
+        if let Some(items) = self.state_completion(file, offset) {
+            return items;
+        }
         let items = if self.0.syntax(file).is_some() {
             self.stylesheet_completion(file, offset).unwrap_or_default()
         } else {

@@ -1,1 +1,1 @@
-.box { width: --width; }
+.box { width: --width; $:selected { color: red; } $:phase--draft { opacity: .8; } }

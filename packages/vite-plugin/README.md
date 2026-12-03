@@ -2,6 +2,14 @@
 
 Compile `.xcss` into scoped CSS and JavaScript class exports with Vite 8.
 
+Custom element states work in React and Solid. With a default-imported stylesheet,
+write `xState={{ selected, phase }}` on an intrinsic HTML/SVG element, then use
+`$:selected` for a true boolean and `$:phase--draft` for `phase === 'draft'` in XCSS.
+States generate module-scoped data attributes, support JSX spreads, and update
+reactively. Values may be booleans or finite string unions; nullish values are
+inactive. The shared `XState` map type is available from `@cross-css/vite/types`.
+See [custom element states](../../docs/language.md#custom-element-states).
+
 ```ts
 import { defineConfig } from 'vite'
 import xcss from '@cross-css/vite/react-plugin'

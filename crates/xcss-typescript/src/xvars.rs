@@ -20,8 +20,16 @@ pub struct ClassOrigin {
     pub variant_label: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+pub struct StateDefinition {
+    pub key: String,
+    pub value: Option<String>,
+    pub locations: Vec<xcss_source::Location>,
+}
+
 #[derive(Default)]
 pub struct ClassUsagePlan {
+    pub states: BTreeMap<FileId, BTreeMap<String, StateDefinition>>,
     pub connections: BTreeMap<FileId, FileId>,
     pub cascade_levels: BTreeMap<FileId, u32>,
     pub injected_variables: BTreeSet<(FileId, String)>,
@@ -94,6 +102,7 @@ pub(crate) fn check(
     let mut injected = BTreeSet::new();
     let mut sites = BTreeMap::new();
     let mut connections = BTreeMap::new();
+    let mut states = BTreeMap::new();
     let context = Context::default();
     for &file in program.source_files() {
         let name = file.file_name();
@@ -126,6 +135,7 @@ pub(crate) fn check(
         }
         let mut check = Check {
             owner,
+            states: &mut states,
             ambiguous,
             injected: &mut injected,
             file,
@@ -138,10 +148,29 @@ pub(crate) fn check(
         // TS may suppress semantic diagnostics for JavaScript files with checkJs off.
         check.visit(&mut checker, file.as_node(), javascript.then_some(snapshot));
     }
+    for module in connections.values().collect::<BTreeSet<_>>() {
+        let Some(parse) = snapshot.syntax(module) else {
+            continue;
+        };
+        let known = states.get(module);
+        for node in parse.tree.descendants() {
+            for state in parse.states(node) {
+                if !known.is_some_and(|s| s.contains_key(&state.name)) {
+                    diagnostics.push(Diagnostic::error(
+                        "XC-016",
+                        module,
+                        state.range,
+                        format!("Unknown custom state '{}'.", state.name),
+                    ));
+                }
+            }
+        }
+    }
     diagnostics.extend(snapshot.variable_diagnostics(&injected));
     let (cascade_levels, cascade_diagnostics) = crate::cascade::plan(program, project, snapshot);
     diagnostics.extend(cascade_diagnostics);
     ClassUsagePlan {
+        states,
         connections,
         cascade_levels,
         sites,
@@ -151,6 +180,7 @@ pub(crate) fn check(
 }
 
 struct Check<'a> {
+    states: &'a mut BTreeMap<FileId, BTreeMap<String, StateDefinition>>,
     file: P<SourceFile>,
     id: &'a FileId,
     owner: Option<FileId>,
@@ -182,6 +212,151 @@ fn intrinsic(tag: P<Node>) -> bool {
 }
 
 impl Check<'_> {
+    fn state_error(&mut self, code: &'static str, range: TextRange, message: impl Into<String>) {
+        self.diagnostics
+            .push(Diagnostic::error(code, self.id, range, message.into()));
+    }
+
+    fn state_map(&mut self, checker: &mut Checker, ty: P<Type>, range: TextRange) {
+        let Some(owner) = self.owner.clone() else {
+            if !self.ambiguous {
+                self.state_error(
+                    "XC-012",
+                    range,
+                    "xState requires a default-imported XCSS module.",
+                );
+            }
+            return;
+        };
+        let ty = constraint(checker, ty);
+        for &ty in alternatives(&ty) {
+            if ty
+                .flags()
+                .intersects(TypeFlags::Nullable | TypeFlags::Never)
+            {
+                continue;
+            }
+            if !ty
+                .flags()
+                .intersects(TypeFlags::Object | TypeFlags::Intersection)
+                || !checker.get_index_infos_of_type_exported(ty).is_empty()
+            {
+                self.state_error(
+                    "XC-013",
+                    range,
+                    "xState requires a map with statically known keys.",
+                );
+                continue;
+            }
+            let properties = checker.get_properties_of_type_exported(ty).to_vec();
+            for property in properties {
+                let key = property.name().to_owned();
+                let (value, value_range) = self.property_value(checker, property, range);
+                let value = constraint(checker, value);
+                let mut labels = Vec::new();
+                let mut boolean = false;
+                let mut strings = false;
+                let mut valid = !key.is_empty();
+                for &member in alternatives(&value) {
+                    if member
+                        .flags()
+                        .intersects(TypeFlags::Nullable | TypeFlags::Never)
+                    {
+                        continue;
+                    }
+                    if member.flags().intersects(TypeFlags::BooleanLike) {
+                        boolean = true;
+                        labels.push((xcss_source::state_key(&key), None));
+                    } else if member.flags().intersects(TypeFlags::StringLiteral)
+                        && let Some(LiteralValue::String(value)) = member.as_literal_type().value()
+                    {
+                        strings = true;
+                        valid &= !value.is_empty();
+                        labels.push((
+                            format!("{}--{value}", xcss_source::state_key(&key)),
+                            Some(value.to_owned()),
+                        ));
+                    } else {
+                        valid = false;
+                    }
+                }
+                if !valid || boolean && strings {
+                    self.state_error("XC-014", value_range,
+                        format!("State '{key}' must be boolean or a finite string literal union, optionally null or undefined."));
+                    continue;
+                }
+                // A nullish-only use clears a state without declaring its kind.
+                if labels.is_empty() {
+                    continue;
+                }
+                let location = property
+                    .declarations()
+                    .first()
+                    .and_then(|&node| {
+                        let file = ast::get_source_file_of_node(node)?;
+                        let node = match node.kind() {
+                            Kind::PropertyAssignment => node.as_property_assignment().name(),
+                            Kind::ShorthandPropertyAssignment => {
+                                node.as_shorthand_property_assignment().name()
+                            }
+                            Kind::PropertySignature => {
+                                node.as_property_signature_declaration().name()
+                            }
+                            _ => node,
+                        };
+                        Some(xcss_source::Location {
+                            file: FileId(file.file_name().trim_start_matches('/').to_owned()),
+                            range: node_range(file, node),
+                        })
+                    })
+                    .unwrap_or_else(|| xcss_source::Location {
+                        file: self.id.clone(),
+                        range: value_range,
+                    });
+                let definitions = self.states.entry(owner.clone()).or_default();
+                let conflict = definitions
+                    .values()
+                    .find(|old| old.key == key && old.value.is_some() != strings);
+                if let Some(old) = conflict {
+                    let mut diagnostic = Diagnostic::error(
+                        "XC-015",
+                        self.id,
+                        value_range,
+                        format!("State '{key}' has incompatible boolean and string uses."),
+                    );
+                    diagnostic.related.extend(old.locations.clone());
+                    self.diagnostics.push(diagnostic);
+                    continue;
+                }
+                for (label, value) in labels {
+                    if let Some(old) = definitions.get_mut(&label) {
+                        if old.key != key || old.value != value {
+                            let mut diagnostic = Diagnostic::error(
+                                "XC-015",
+                                self.id,
+                                value_range,
+                                format!("Custom state selector '$:{label}' is ambiguous."),
+                            );
+                            diagnostic.related.extend(old.locations.clone());
+                            self.diagnostics.push(diagnostic);
+                        } else if !old.locations.contains(&location) {
+                            old.locations.push(location.clone());
+                        }
+                    } else {
+                        definitions.insert(
+                            label,
+                            StateDefinition {
+                                key: key.clone(),
+                                value,
+                                locations: vec![location.clone()],
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     fn variant_site(&mut self, range: TextRange, origins: BTreeSet<ClassOrigin>) {
         let mut origins: BTreeSet<_> = origins
             .into_iter()
@@ -365,6 +540,7 @@ impl Check<'_> {
         {
             let attributes = attributes.as_jsx_attributes().properties().nodes();
             self.attributes(checker, attributes, "xVars");
+            self.attributes(checker, attributes, "xState");
             self.attributes(checker, attributes, "xClass");
         }
         node.for_each_child(&mut |child| {
@@ -387,6 +563,12 @@ impl Check<'_> {
                     {
                         let ty = checker.get_type_at_location(expression);
                         self.value(checker, name, ty, self.range(expression), Some(expression));
+                    } else if name == "xState" {
+                        self.state_error(
+                            "XC-013",
+                            self.range(node),
+                            "xState requires an object map.",
+                        );
                     } else if name == "xVars" {
                         self.invalid_map(self.range(node));
                     }
@@ -439,7 +621,9 @@ impl Check<'_> {
         range: TextRange,
         expression: Option<P<Node>>,
     ) {
-        if name == "xVars" {
+        if name == "xState" {
+            self.state_map(checker, ty, range);
+        } else if name == "xVars" {
             if self.owner.is_none() {
                 if !self.ambiguous {
                     self.diagnostics.push(Diagnostic::error(

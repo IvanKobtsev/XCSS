@@ -36,6 +36,8 @@ pub struct NativeArtifact {
     pub custom_properties: StringMap,
     #[napi(ts_type = "Record<string, string>")]
     pub css_vars: StringMap,
+    #[napi(ts_type = "Record<string, string>")]
+    pub state_attributes: StringMap,
     pub stylesheet_dependencies: Vec<String>,
     pub native_imports: Vec<String>,
     pub source_dependencies: Vec<String>,
@@ -390,6 +392,15 @@ impl Compiler {
         if self.class_diagnostics.iter().any(|d| d.code == "XC-010") {
             return convert_compilation(Err(self.class_diagnostics.clone()), &snapshot);
         }
+        let state_errors: Vec<_> = self
+            .class_diagnostics
+            .iter()
+            .filter(|d| d.code == "XC-016" && entries.contains(&d.location.file.0))
+            .cloned()
+            .collect();
+        if !state_errors.is_empty() {
+            return convert_compilation(Err(state_errors), &snapshot);
+        }
         let planning = self.assets.clone();
         if let Ok(names) = xcss_core::project_names(&snapshot, &planning) {
             self.assets.planned_names = Some(std::sync::Arc::new(names));
@@ -478,6 +489,15 @@ impl Compiler {
         let snapshot = self.analysis_snapshot();
         if self.class_diagnostics.iter().any(|d| d.code == "XC-010") {
             return convert_compilation(Err(self.class_diagnostics.clone()), &snapshot);
+        }
+        let state_errors: Vec<_> = self
+            .class_diagnostics
+            .iter()
+            .filter(|d| d.code == "XC-016" && d.location.file.0 == entry)
+            .cloned()
+            .collect();
+        if !state_errors.is_empty() {
+            return convert_compilation(Err(state_errors), &snapshot);
         }
         let planning = self.assets.clone();
         if let Ok(names) = xcss_core::project_names(&snapshot, &planning) {
@@ -581,6 +601,7 @@ fn convert_compilation(
                     classes: StringMap(m.classes),
                     custom_properties: StringMap(m.custom_properties),
                     css_vars: StringMap(m.css_vars),
+                    state_attributes: StringMap(m.state_attributes),
                     stylesheet_dependencies: m
                         .stylesheet_dependencies
                         .into_iter()

@@ -1,5 +1,61 @@
 # XCSS language engine
 
+## Custom element states
+
+Use `xState` on an intrinsic JSX element to supply component state to its
+default-imported XCSS module. Boolean keys become selectors directly, with
+camelCase converted to kebab-case. String states use `<key>--<value>`:
+
+```tsx
+import styles from './Button.xcss';
+
+export function Button(props: { selected: boolean; phase: 'draft' | 'published' }) {
+  return <button xClass={styles.Button} xState={{ selected: props.selected, phase: props.phase }} />;
+}
+```
+
+```xcss
+.Button {
+  $:selected { color: green; }
+  $:phase--draft { opacity: .6; }
+  $:phase--published:hover { opacity: 1; }
+}
+```
+
+The state selects the element itself. Multiple atoms, such as
+`$:selected$:phase--draft`, require both states. Selector lists, descendants,
+explicit nesting, and functions such as `&:not($:selected)` follow CSS rules.
+Top-level `$:selected` selects any element with that module's state attribute.
+Browser-managed states retain their ordinary syntax, such as `&:disabled`.
+
+`xState` accepts booleans and finite string literals/unions. Missing, null, and
+undefined values are inactive. False booleans do not match. Bare string types,
+numbers, `any`, `unknown`, mixed boolean/string values, and maps without known
+keys are errors. Inline literal maps preserve string literals; previously widened
+variables need a literal annotation or `as const`. String values retain their
+case and spelling; escape them as CSS identifiers where necessary.
+
+`isSelected` defines `$:is-selected`; `selected` defines `$:selected`. String
+states always include the key: `phase: 'draft'` and `status: 'draft'` define
+different selectors. A boolean `draft` is independent of both. Repeated compatible
+uses of a key contribute states across all files connected to the same module.
+Conflicting kinds and normalized selector-name collisions are errors.
+
+State availability is inferred from effective intrinsic-element `xState` props,
+including spreads. States without CSS rules are valid. With project analysis,
+unknown selectors are errors. Standalone stylesheet compilation accepts state
+selectors without TypeScript input. States require a default-imported module,
+but do not require `xClass` on the same element. React and Solid consume `xState`
+on intrinsic HTML/SVG elements; component props can forward it normally.
+The optional shared map type is `XState` from `@cross-css/vite/types`.
+
+Generated selectors use module-scoped attributes, for example
+`.Button_000[data-phase--draft-xcss-<module-hash>="true"]`. Boolean attributes
+serialize as `"true"`/`"false"`; string states activate the attribute for their
+current qualified value. Nullish values and previous string states are removed.
+Only stylesheet-referenced states generate attributes. Conditional `xClass`
+composition remains available.
+
 ## Variant groups
 
 `@variants Button: .primary, .secondary;` declares a top-level, module-local,

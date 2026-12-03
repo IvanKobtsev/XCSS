@@ -27,6 +27,18 @@ fn css_layout() {
 }
 
 #[test]
+fn custom_states_preserve_selector_atoms_and_constants() {
+    let text = formatted(
+        "$color=red;.Button{$:selected:hover,$:phase--draft$:selected{color:$color}&:not($:selected){opacity:.5}}",
+        &FormatOptions::default(),
+    );
+    assert!(text.contains("$:selected:hover"), "{text}");
+    assert!(text.contains("$:phase--draft$:selected"), "{text}");
+    assert!(text.contains("&:not($:selected)"), "{text}");
+    assert!(text.contains("color: $color;"), "{text}");
+}
+
+#[test]
 fn unlayered_blocks_format_and_remain_idempotent() {
     let text = formatted(
         ".a{@unlayered{color:red;@media(width>1px){color:blue;}}}",

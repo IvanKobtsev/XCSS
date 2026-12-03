@@ -48,6 +48,7 @@ pub(super) struct Lowerer<'a> {
     pub asset_resolutions: Option<&'a AssetResolutions>,
     pub sources: BTreeSet<FileId>,
     pub properties: BTreeMap<String, String>,
+    pub state_attributes: BTreeMap<String, String>,
     pub diagnostics: Vec<Diagnostic>,
     pub registrations: BTreeSet<SymbolId>,
     pub globals: BTreeMap<String, String>,
@@ -84,6 +85,7 @@ impl<'a> Lowerer<'a> {
             asset_resolutions: None,
             sources: BTreeSet::new(),
             properties: BTreeMap::new(),
+            state_attributes: BTreeMap::new(),
             diagnostics: Vec::new(),
             registrations: BTreeSet::new(),
             globals: BTreeMap::new(),
@@ -220,6 +222,26 @@ impl<'a> Lowerer<'a> {
         child: &Mapped,
         origin: &Location,
     ) -> Result<Mapped, Vec<Diagnostic>> {
+        let mut rewritten = Mapped::default();
+        let mut cursor = 0;
+        for state in xcss_syntax::state_selectors(&child.text) {
+            rewritten.append(&child.slice(TextRange::new(cursor, state.range.start)));
+            let attribute = xcss_source::state_attribute(self.entry, &state.name);
+            self.state_attributes
+                .insert(state.name.clone(), attribute.clone());
+            let attach =
+                parent.is_some() && xcss_syntax::state_attaches(&child.text, state.range.start);
+            let location = child
+                .origin_at(state.range.start)
+                .unwrap_or_else(|| origin.clone());
+            rewritten.push(
+                &format!("{}[{}='true']", if attach { "&" } else { "" }, attribute),
+                &location,
+            );
+            cursor = state.range.end;
+        }
+        rewritten.append(&child.slice(TextRange::new(cursor, child.text.len())));
+        let child = &rewritten;
         let mut budget = 100_000usize.saturating_sub(self.count);
         let expanded = xcss_syntax::expand_selectors(
             parent.map(|p| p.text.as_str()),

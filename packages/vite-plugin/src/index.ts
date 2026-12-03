@@ -157,7 +157,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       for (const warning of classPlan?.diagnostics.filter(item => item.severity === 'warning' && item.moduleId === file) ?? []) {
         this.warn({ message: warning.message, id, loc: { file: id, line: warning.line, column: warning.column - 1 } })
       }
-      const diagnostic = classPlan?.diagnostics.find(item => ['XC-001', 'XC-002', 'XC-003', 'XC-007', 'XC-008', 'XC-009', 'XC-011', 'XC-012'].includes(item.code) && item.moduleId === file)
+      const diagnostic = classPlan?.diagnostics.find(item => ['XC-001', 'XC-002', 'XC-003', 'XC-007', 'XC-008', 'XC-009', 'XC-011', 'XC-012', 'XC-013', 'XC-014', 'XC-015', 'XC-016'].includes(item.code) && item.moduleId === file)
       if (diagnostic) this.error({ message: diagnostic.message, id, loc: { file: id, line: diagnostic.line, column: diagnostic.column - 1 } })
       let owner = classPlan?.connections[file]
       if (!owner) {
@@ -170,15 +170,18 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
         owner = owners.values().next().value
       }
       if (!owner && hasIntrinsicXVars(code, id)) this.error('xVars requires a default-imported XCSS module.')
+      if (!owner && hasIntrinsicXVars(code, id, 'xState')) this.error('xState requires a default-imported XCSS module.')
+      let stateAttributes: Record<string, string> | null = null
       let variableNames: Record<string, string> | null = null
       if (owner) {
         const artifact = resultFor(compiler.compile(owner), error => this.error(error)).get(owner)
         if (!artifact) this.error('Missing connected XCSS module ' + owner)
         variableNames = artifact.cssVars
+        stateAttributes = artifact.stateAttributes
       }
       const sites = classPlan?.sites.filter(site => site.moduleId === file) ?? []
       if (!sites.length) {
-        const transformed = /\.[jt]sx$/i.test(id) ? (framework === 'solid' ? transformSolid(code, id, variableNames) : transformReact(code, id, variableNames)) : undefined
+        const transformed = /\.[jt]sx$/i.test(id) ? (framework === 'solid' ? transformSolid(code, id, variableNames, stateAttributes) : transformReact(code, id, variableNames, stateAttributes)) : undefined
         const prelude = globalImport()
         return prelude ? { code: prelude + (transformed?.code ?? code), map: null } : transformed
       }
@@ -217,7 +220,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
         return result
       }
       let output = render(0, code.length)
-      if (/\.[jt]sx$/i.test(id)) output = (framework === 'solid' ? transformSolid(output, id, variableNames) : transformReact(output, id, variableNames))?.code ?? output
+      if (/\.[jt]sx$/i.test(id)) output = (framework === 'solid' ? transformSolid(output, id, variableNames, stateAttributes) : transformReact(output, id, variableNames, stateAttributes))?.code ?? output
       const helperImport = 'import { resolveVariants as ' + variants + ', resolveVariantProps as ' + variantProps + ' } from "@cross-css/vite";'
       return { code: globalImport() + output + '\n' + helperImport + '\n' + [...imports].map(path => 'import ' + JSON.stringify(path) + ';').join('\n'), map: null }
     },

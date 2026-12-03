@@ -6,6 +6,52 @@ fn id(name: &str) -> FileId {
 }
 
 #[test]
+fn custom_states_attach_to_the_element_and_keep_modules_isolated() {
+    let source = ".Button { $:selected:hover, $:phase--draft$:selected { color: red; } & > $:status--draft { color: blue; } &:not($:selected) { opacity: .5; } }";
+    let result = compile(&[("a.xcss", source), ("b.xcss", source)], "a.xcss", &[]).unwrap();
+    let module = &result.modules[0];
+    let selected = &module.state_attributes["selected"];
+    assert!(
+        module
+            .css
+            .contains(&format!(".Button_000[{selected}=\"true\"]:hover")),
+        "{}",
+        module.css
+    );
+    assert!(
+        module.css.contains(&format!("[{selected}=\"true\"]")),
+        "{}",
+        module.css
+    );
+    assert_eq!(module.state_attributes.len(), 3);
+    assert!(!module.css.contains("$:"));
+    let other = compile(&[("a.xcss", source), ("b.xcss", source)], "b.xcss", &[]).unwrap();
+    assert_ne!(selected, &other.modules[0].state_attributes["selected"]);
+}
+
+#[test]
+fn custom_states_escape_values_and_preserve_opaque_text() {
+    let source = r#".Button { $:phase--Draft, $:phase--draft { color: red; } $:phase--needs\ review { color: blue; } [data-example='$:selected'] { content: '$:selected'; } }"#;
+    let result = compile(&[("a.xcss", source)], "a.xcss", &[]).unwrap();
+    let module = &result.modules[0];
+    assert_ne!(
+        module.state_attributes["phase--Draft"],
+        module.state_attributes["phase--draft"]
+    );
+    assert!(module.state_attributes.contains_key("phase--needs review"));
+    assert!(!module.state_attributes.contains_key("selected"));
+    for attribute in module.state_attributes.values() {
+        assert!(
+            attribute
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_'))
+        );
+        assert!(module.css.contains(attribute));
+    }
+    assert!(module.css.contains("$:selected"));
+}
+
+#[test]
 fn placeholders_are_erased_but_classes_stay_exported() {
     let result = compile(&[("a.xcss", ".Button { &.selected { @not-implemented; } &.inactive { color: red; } } :global(.pending) { @not-implemented; }")], "a.xcss", &[]).unwrap();
     let module = &result.modules[0];

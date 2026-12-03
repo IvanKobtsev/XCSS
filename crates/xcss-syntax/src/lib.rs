@@ -6,6 +6,7 @@ mod selector_analysis;
 mod selector_expansion;
 pub use selector_expansion::{SelectorExpansion, SelectorExpansionSpan, expand_selectors};
 mod selectors;
+mod states;
 pub use selector_analysis::{
     SelectorAnalysis, SelectorKind, SelectorPart, Specificity, analyze_selectors,
 };
@@ -13,6 +14,7 @@ pub use selectors::{
     local_class_names, selector_classes, selector_needs_content, subject_class_selectors,
     targets_root,
 };
+pub use states::{StateSelector, mask_states, state_attaches, state_selector_css, state_selectors};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TokenKind {
@@ -526,7 +528,7 @@ impl Parser<'_> {
                 "import" => NodeKind::Import,
                 "content" => NodeKind::Content,
                 _ if raw.starts_with('@') => NodeKind::AtRule,
-                _ if raw.starts_with('$') => NodeKind::Constant,
+                _ if raw.starts_with('$') && !raw.starts_with("$:") => NodeKind::Constant,
                 _ if vars => NodeKind::Variable,
                 _ if has_block => NodeKind::Rule,
                 _ if raw.contains(':') => NodeKind::Declaration,
@@ -815,6 +817,11 @@ fn validate_fragments(result: &mut ParseResult) {
             }
         }
         let cleaned = mask_line_comments(raw);
+        let cleaned = if node.kind == NodeKind::Rule {
+            mask_states(&cleaned)
+        } else {
+            cleaned
+        };
         let mut parser = raffia::ParserBuilder::new(&cleaned)
             .syntax(raffia::Syntax::Css)
             .build();

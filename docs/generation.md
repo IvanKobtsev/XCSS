@@ -9,6 +9,13 @@ per-module output identities for URL rebasing, and utility bundling.
 The `css_vars` artifact dictionary exposes all non-global variables used or
 declared in the module. `@vars` names are suffixed; other names remain unchanged.
 `ModuleInterface.variables` contains their unified `VariableContract` metadata.
+The `state_attributes` dictionary (`stateAttributes` in native Node artifacts)
+maps custom state selector labels, including qualified labels such as
+`phase--draft`, to generated data attributes. Attributes use the existing
+module-identity hash and remain separate across modules. Unsafe attribute-name
+characters and uppercase labels are encoded to preserve HTML case sensitivity.
+State selectors lower before CSS nesting expansion, retaining source mappings
+and attribute-selector specificity. TypeScript input is not required to emit CSS.
 `generate_globals` emits discovered global files once in sorted path order.
 `include_globals` prepends them to an entry; Vite shares a separate global sheet.
 Native hosts can call `Compiler.compileGlobals()` after supplying project files.

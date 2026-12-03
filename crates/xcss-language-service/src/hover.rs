@@ -88,6 +88,21 @@ pub struct Hover {
 impl ServiceSnapshot {
     pub fn hover(&self, file: &FileId, position: Position) -> Option<Hover> {
         let offset = self.offset(file, position)?;
+        if let Some((_, label, location, state)) = self.state_at(file, offset) {
+            return Some(Hover {
+                range: self.location(&location)?.range,
+                kind: HoverSymbolKind::Variable,
+                name: format!("$:{label}"),
+                declaration: self.location(state.locations.first()?)?,
+                value_type: HoverType::Named(match &state.value {
+                    Some(value) => format!("{}: '{}'", state.key, value),
+                    None => format!("{}: boolean", state.key),
+                }),
+                signature: None,
+                variable: None,
+                constant_value: None,
+            });
+        }
         if let Some((variable, occurrence)) =
             self.0.variable_at(file, offset).filter(|(v, _)| !v.scoped)
         {

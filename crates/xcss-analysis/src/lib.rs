@@ -1000,6 +1000,13 @@ fn analyze_references(db: &mut Database, parse: &ParseResult) {
         .collect();
     for (i, token) in tokens.iter().enumerate() {
         let raw = &parse.source.text()[token.range.start..token.range.end];
+        if raw == "$"
+            && tokens
+                .get(i + 1)
+                .is_some_and(|t| parse.slice(t.range) == ":")
+        {
+            continue;
+        }
         let (name, range) = if raw == "$" {
             if let Some(next) = tokens.get(i + 1) {
                 (

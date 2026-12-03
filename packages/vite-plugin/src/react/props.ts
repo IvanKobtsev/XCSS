@@ -8,15 +8,20 @@ type XVars = Readonly<Record<string, string | number | undefined>>
 declare module 'react' {
   interface HTMLAttributes<T> {
     xVars?: XVars | null | undefined
+    xState?: import('../xstate.js').XState | null | undefined
     xClass?: ClassName
   }
   interface SVGAttributes<T> {
+    xState?: import('../xstate.js').XState | null | undefined
     xVars?: XVars | null | undefined
     xClass?: ClassName
   }
 }
 
 export function normalizeProps(type: unknown, props: unknown): unknown {
+  if (typeof type === 'string' && props !== null && typeof props === 'object' && Object.hasOwn(props, 'xState')) {
+    throw new Error('xState requires a default-imported XCSS module and the XCSS source transform.')
+  }
   if (typeof type !== 'string' || props === null || typeof props !== 'object'
     || (!Object.hasOwn(props, 'xVars') && !Object.hasOwn(props, 'xClass'))) {
     return props

@@ -18,6 +18,7 @@ struct TypescriptState {
     revisions: BTreeMap<FileId, u64>,
 }
 mod selectors;
+mod states;
 pub use selectors::{Selector, SelectorPart, Selectors};
 pub use xcss_syntax::Specificity;
 pub use xcss_typescript::{Project as TypeScriptProject, class_usage, resolve_variants};
@@ -203,6 +204,7 @@ impl LanguageService {
             Arc::new(self.typescript.clone()),
             Arc::new(OnceLock::new()),
             Arc::new(OnceLock::new()),
+            Arc::new(OnceLock::new()),
         );
         self.cached = Some(snapshot.clone());
         snapshot
@@ -214,6 +216,7 @@ pub struct ServiceSnapshot(
     Arc<TypescriptState>,
     Arc<OnceLock<Result<Vec<Diagnostic>, String>>>,
     Arc<OnceLock<xcss_typescript::EditorIndex>>,
+    Arc<OnceLock<Result<xcss_typescript::ClassUsagePlan, String>>>,
 );
 
 pub fn typescript_warning(reason: &str) -> String {
@@ -326,6 +329,11 @@ impl ServiceSnapshot {
             .collect()
     }
     pub fn definition(&self, file: &FileId, position: Position) -> Vec<EditorLocation> {
+        if let Some(offset) = self.offset(file, position)
+            && let Some(targets) = self.state_definitions(file, offset)
+        {
+            return targets;
+        }
         if self.0.syntax(file).is_none() {
             return self
                 .definition_details(file, position)
@@ -382,6 +390,9 @@ impl ServiceSnapshot {
         let Some(offset) = self.offset(file, position) else {
             return vec![];
         };
+        if let Some(locations) = self.state_references(file, offset, include_declaration) {
+            return locations;
+        }
         if let Some((variable, _)) = self.0.variable_at(file, offset).filter(|(v, _)| !v.scoped) {
             return variable
                 .uses

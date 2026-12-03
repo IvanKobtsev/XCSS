@@ -13,7 +13,7 @@ export function defaultXcssImports(code: string, id: string): string[] {
 }
 
 // Catch explicit and locally resolvable spread props even without a project plan.
-export function hasIntrinsicXVars(code: string, id: string): boolean {
+export function hasIntrinsicXVars(code: string, id: string, prop = 'xVars'): boolean {
   const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
   const locals = new Map<string, ts.Expression>()
   function collect(node: ts.Node) {
@@ -25,11 +25,11 @@ export function hasIntrinsicXVars(code: string, id: string): boolean {
     if (depth > 32) return false
     if (ts.isIdentifier(node)) { const value = locals.get(node.text); return !!value && hasKey(value, depth + 1) }
     if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isParenthesizedExpression(node)) return hasKey(node.expression, depth + 1)
-    if (ts.isObjectLiteralExpression(node)) return node.properties.some(p => ts.isSpreadAssignment(p) ? hasKey(p.expression, depth + 1) : p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === 'xVars')
+    if (ts.isObjectLiteralExpression(node)) return node.properties.some(p => ts.isSpreadAssignment(p) ? hasKey(p.expression, depth + 1) : p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === prop)
     return false
   }
   function visit(node: ts.Node): boolean {
-    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ts.isIdentifier(node.tagName) && /^[a-z]/.test(node.tagName.text) && node.attributes.properties.some(a => ts.isJsxAttribute(a) ? a.name.getText(source) === 'xVars' : hasKey(a.expression))) return true
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ts.isIdentifier(node.tagName) && /^[a-z]/.test(node.tagName.text) && node.attributes.properties.some(a => ts.isJsxAttribute(a) ? a.name.getText(source) === prop : hasKey(a.expression))) return true
     return ts.forEachChild(node, visit) ?? false
   }
   return visit(source)

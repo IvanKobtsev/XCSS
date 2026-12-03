@@ -33,7 +33,10 @@ it.each([
   ['Bundler', ts.ModuleResolutionKind.Bundler],
 ] as const)('resolves shared class types without framework declarations under %s', (_, resolution) => {
   const program = consumer(`
-    import type { ClassName } from '@cross-css/vite/types';
+    import type { ClassName, XState } from '@cross-css/vite/types';
+    const states: XState = { selected: true, phase: 'draft', hidden: undefined };
+    // @ts-expect-error States accept booleans and strings.
+    const invalidStates: XState = { selected: 1 };
     import styles from './Button.xcss';
     const name: ClassName = styles.button;
     declare const external: string;
@@ -73,4 +76,19 @@ it('requires shared class type imports to use the neutral entry point', () => {
   const diagnostics = ts.getPreEmitDiagnostics(program)
   expect(diagnostics.map(d => d.code)).toEqual([2305, 2459])
   expect(diagnostics.every(d => ts.flattenDiagnosticMessageText(d.messageText, '\n').includes('ClassName'))).toBe(true)
+}, compilerTimeout)
+
+it.each(['react', 'solidjs'] as const)('types HTML and SVG xState props in %s', framework => {
+  const prelude = framework === 'react'
+    ? "import * as React from 'react';"
+    : '/** @jsxImportSource @solidjs/web */'
+  const program = consumer(`
+    ${prelude}
+    import '@cross-css/vite/${framework}';
+    <div xState={{ selected: true, phase: 'draft' }} />;
+    <svg xState={{ selected: false }}><path xState={null} /></svg>;
+    // @ts-expect-error State values cannot be numbers.
+    <path xState={{ selected: 1 }} />;
+  `)
+  expect(ts.getPreEmitDiagnostics(program).map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
 }, compilerTimeout)

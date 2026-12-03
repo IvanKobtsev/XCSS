@@ -98,7 +98,11 @@ fn visit(
             if parent == Some(None) {
                 continue;
             }
-            match xcss_syntax::expand_selectors(parent.flatten(), parse.slice(item.range), budget) {
+            let css = xcss_syntax::state_selector_css(
+                parse.slice(item.range),
+                parent.flatten().is_some(),
+            );
+            match xcss_syntax::expand_selectors(parent.flatten(), &css, budget) {
                 Ok(expanded) => {
                     let scores = xcss_syntax::analyze_selectors(&expanded.text, 0, None);
                     let first = scores.first().and_then(|s| s.specificity);

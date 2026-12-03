@@ -5,3 +5,5 @@ export type ClassName =
   | undefined
   | ((string | number | boolean | readonly ClassName[] | Readonly<Record<string, any>>)
     & { readonly __xcssClassName__?: true })
+
+export type { XState } from "./xstate.js"

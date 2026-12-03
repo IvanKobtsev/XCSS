@@ -20,7 +20,7 @@ use diagnostics::{
 };
 pub use editor::{Completion, EditorIndex, NavigationTarget, Occurrence, Symbol, editor_index};
 pub use variants::resolve_variants;
-pub use xvars::{ClassOrigin, ClassSite, ClassUsagePlan};
+pub use xvars::{ClassOrigin, ClassSite, ClassUsagePlan, StateDefinition};
 
 const CLASS_NAME: &str = "type ClassName = string & { readonly __xcssClassName__: true };\n";
 

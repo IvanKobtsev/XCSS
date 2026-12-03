@@ -13,6 +13,69 @@ pub fn scoped_property(file: &FileId, name: &str) -> String {
     format!("{name}-xcss-{hash:016x}")
 }
 
+/// JSX state keys use the same kebab spelling in selectors and attributes.
+pub fn state_key(key: &str) -> String {
+    let chars: Vec<_> = key.chars().collect();
+    let mut out = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        if c.is_ascii_uppercase()
+            && i > 0
+            && (chars[i - 1].is_ascii_lowercase()
+                || chars[i - 1].is_ascii_digit()
+                || chars[i - 1].is_ascii_uppercase()
+                    && chars.get(i + 1).is_some_and(char::is_ascii_lowercase))
+        {
+            out.push('-');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
+/// Attribute names must survive HTML's ASCII case folding and DOM name checks.
+pub fn state_attribute(file: &FileId, label: &str) -> String {
+    let safe = label
+        .bytes()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_'))
+        && !label.starts_with("xcss-encoded-");
+    let name = if safe {
+        label.to_owned()
+    } else {
+        format!(
+            "xcss-encoded-{}",
+            label
+                .as_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        )
+    };
+    format!("data-{}", scoped_property(file, &name))
+}
+
+/// CSS identifier serialization for editor insertion (CSSOM serialize an identifier).
+pub fn escape_identifier(value: &str) -> String {
+    let chars: Vec<_> = value.chars().collect();
+    let mut result = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        if c == '\0' {
+            result.push('\u{fffd}');
+        } else if c.is_control() || c.is_ascii_digit() && (i == 0 || i == 1 && chars[0] == '-') {
+            result.push_str(&format!("\\{:x} ", c as u32));
+        } else if c.is_ascii_alphanumeric()
+            || c == '_'
+            || c == '-' && (chars.len() != 1)
+            || !c.is_ascii()
+        {
+            result.push(c);
+        } else {
+            result.push('\\');
+            result.push(c);
+        }
+    }
+    result
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct FileId(pub String);
 

@@ -86,6 +86,8 @@ it('enforces connections without a tsconfig and updates alias names through HMR'
     expect(first?.code).toContain('createXcssRuntime')
     await expect(transform("import a from './a.xcss'; import b from './b.xcss'; export const x = 1")).rejects.toThrow(/only one/)
     await expect(transform('export const element = <div xVars={null} />')).rejects.toThrow(/default-imported/)
+    await expect(transform('export const element = <div xState={null} />')).rejects.toThrow(/default-imported/)
+    await expect(transform('const props = { xState: { selected: true } }; export const element = <div {...props} />')).rejects.toThrow(/default-imported/)
     await expect(transform('const props = { xVars: {} }; export const element = <div {...props} />')).rejects.toThrow(/default-imported/)
     const cssPath = join(root, 'a.xcss')
     await writeFile(cssPath, '@vars { --panel-height: length; } .box { height: --panel-height; }')

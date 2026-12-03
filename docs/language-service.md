@@ -394,6 +394,22 @@ not expand injection calls or provide lint thresholds or editor hover UI.
 
 ## Class usage planning
 
+Custom element states are inferred from effective `xState` maps using the same
+module connections and TypeScript project. Rust `ClassUsagePlan.states` exposes
+keys, boolean/string kinds, qualified selector labels, and supplying locations.
+Diagnostics use XC-013 for invalid maps, XC-014 for unsupported value types,
+XC-015 for conflicting states, and XC-016 for unknown selectors; XC-012 also
+covers `xState` without a module connection. Native plans return these diagnostics,
+and connected stylesheet compilation rejects unknown selectors.
+
+Completion after `$:` offers boolean keys and qualified string labels. Hover
+describes the supplying key/value, definition navigation targets supplying
+properties, and references connect TS properties with their state selectors.
+State atoms use the existing `pseudoClass` semantic token and have attribute
+specificity. Queries retain source offsets and invalidate with TS/XCSS revisions.
+Without available project inference, stylesheet compilation and selector tooling
+continue to work without unknown-state diagnostics.
+
 `class_usage` (Rust) and `Compiler.planClassUsage(config, sources)` (native) plan
 typed variant resolution and injected variables from project sources. Sites identify
 source ranges and traced class origins; variant-prop sites translate only the

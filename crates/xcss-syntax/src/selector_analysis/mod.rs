@@ -123,7 +123,8 @@ fn analyze_member(
     offset: usize,
     parent: Option<Option<Specificity>>,
 ) -> Vec<SelectorAnalysis> {
-    let mut parser = ParserBuilder::new(text).build();
+    let masked = crate::mask_states(text);
+    let mut parser = ParserBuilder::new(&masked).build();
     let parsed = parser.parse::<SelectorList>();
     let Ok(list) = parsed else {
         return vec![SelectorAnalysis {
@@ -152,6 +153,21 @@ fn analyze_member(
             }
             if recovered {
                 visitor.reason = Some("Recovered selector syntax".into());
+            }
+            for state in crate::state_selectors(text) {
+                let range = TextRange::new(offset + state.range.start, offset + state.range.end);
+                if range.start < offset + selector.span.start
+                    || range.end > offset + selector.span.end
+                {
+                    continue;
+                }
+                visitor
+                    .parts
+                    .retain(|p| p.range.end <= range.start || p.range.start >= range.end);
+                visitor.parts.push(SelectorPart {
+                    kind: SelectorKind::PseudoClass,
+                    range,
+                });
             }
             visitor.parts.sort_by_key(|p| p.range.start);
             SelectorAnalysis {

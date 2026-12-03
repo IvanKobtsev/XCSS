@@ -7,6 +7,40 @@ use std::{
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[test]
+fn custom_states_are_checked_against_connected_jsx() {
+    let root = sandbox();
+    fs::write(
+        root.join("a.xcss"),
+        ".Button { $:phase--draft { color: red; } }",
+    )
+    .unwrap();
+    fs::write(root.join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"jsx":"preserve","module":"esnext","moduleResolution":"bundler"},"files":["app.tsx"]}"#).unwrap();
+    let source = "import styles from './a.xcss'; declare global { namespace JSX { interface IntrinsicElements { div: any } } } <div xState={{ phase: 'draft' }} />;";
+    fs::write(root.join("app.tsx"), source).unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_xcss"))
+            .current_dir(&root)
+            .arg("check")
+            .output()
+            .unwrap()
+    };
+    let good = run();
+    assert!(
+        good.status.success(),
+        "{}",
+        String::from_utf8_lossy(&good.stderr)
+    );
+    fs::write(
+        root.join("app.tsx"),
+        source.replace("'draft'", "'published'"),
+    )
+    .unwrap();
+    let bad = run();
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("XC-016"));
+}
+
+#[test]
 fn imported_variants_warn_without_failing_and_placeholders_are_explicit() {
     let root = sandbox();
     fs::write(

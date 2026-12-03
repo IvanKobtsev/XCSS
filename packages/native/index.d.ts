@@ -208,6 +208,7 @@ sourceMap: string
 classes: Record<string, string>
 customProperties: Record<string, string>
 cssVars: Record<string, string>
+stateAttributes: Record<string, string>
 stylesheetDependencies: Array<string>
 nativeImports: Array<string>
 sourceDependencies: Array<string>

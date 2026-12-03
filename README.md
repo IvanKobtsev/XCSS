@@ -186,6 +186,14 @@ for the rules, utility behavior, and native APIs.
 `xVars` keys are aliases from the connected module, so no computed keys or
 non-null assertions are needed. `xcss check` verifies each alias and value.
 
+Use `xState={{ selected, phase }}` for custom element states. In the connected
+stylesheet, `$:selected` matches a true boolean and `$:phase--draft` matches
+`phase === 'draft'`. Keys such as `isSelected` become `$:is-selected`. States
+use module-scoped data attributes and work in React and Solid, including spreads.
+Values may be booleans or finite string unions; nullish values are inactive.
+See [custom element states](docs/language.md#custom-element-states) for syntax,
+composition, and type checking.
+
 ### Check your setup
 
 Add an npm script that points to the same app config used by the plugin.

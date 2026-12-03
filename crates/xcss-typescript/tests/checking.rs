@@ -17,6 +17,83 @@ fn project(files: &[(&str, &str)]) -> Project {
 }
 
 #[test]
+fn custom_states_infer_boolean_keys_and_qualified_union_values() {
+    let mut host = AnalysisHost::new();
+    host.set_file(FileId("a.xcss".into()), 1,
+        ".Button { $:draft {} $:is-selected {} $:phase--draft {} $:phase--published {} $:status--draft {} }").unwrap();
+    let p = project(&[
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions":{"strict":true,"jsx":"preserve","module":"esnext","moduleResolution":"bundler"},"files":["app.tsx"]}"#,
+        ),
+        (
+            "app.tsx",
+            r#"
+import styles from './a.xcss';
+declare global { namespace JSX { interface IntrinsicElements { div: any } } }
+declare const phase: 'draft' | 'published';
+declare const isSelected: boolean;
+declare const optional: { xState?: { status?: 'draft' | null } };
+<div xState={{ draft: true, isSelected, phase, status: 'draft' }} />;
+<div xState={{ phase: null, status: undefined }} />;
+<div {...optional} />;
+<div xState={{ bad: 123 }} {...{ xState: { phase } }} />;
+"#,
+        ),
+    ]);
+    let snapshot = host.snapshot();
+    let plan = xcss_typescript::class_usage(&p, &snapshot).unwrap();
+    assert!(plan.diagnostics.is_empty(), "{:?}", plan.diagnostics);
+    let states = &plan.states[&FileId("a.xcss".into())];
+    assert_eq!(
+        states.keys().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "draft",
+            "is-selected",
+            "phase--draft",
+            "phase--published",
+            "status--draft"
+        ]
+    );
+}
+
+#[test]
+fn custom_states_reject_invalid_types_collisions_and_unknown_selectors() {
+    let mut host = AnalysisHost::new();
+    host.set_file(FileId("a.xcss".into()), 1, ".Button { $:missing {} }")
+        .unwrap();
+    let p = project(&[
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions":{"strict":true,"jsx":"preserve","module":"esnext","moduleResolution":"bundler"},"files":["app.tsx","unconnected.tsx"]}"#,
+        ),
+        (
+            "app.tsx",
+            r#"
+import styles from './a.xcss';
+declare global { namespace JSX { interface IntrinsicElements { div: any } } }
+declare const text: string;
+declare const anything: any;
+declare const mixed: boolean | 'draft';
+<div xState={{ status: text, anything, mixed, number: 12 }} />;
+<div xState={text} />;
+<div xState={{ isSelected: true, 'is-selected': false }} />;
+<div xState={{ status: true }} />;
+<div xState={{ status: 'draft' }} />;
+"#,
+        ),
+        ("unconnected.tsx", "<div xState={{ selected: true }} />;"),
+    ]);
+    let diagnostics = check(&p, &host.snapshot()).unwrap();
+    for code in ["XC-012", "XC-013", "XC-014", "XC-015", "XC-016"] {
+        assert!(
+            diagnostics.iter().any(|d| d.code == code),
+            "{code}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
 fn xclass_accepts_clsx_inputs_and_effective_spreads() {
     let mut host = AnalysisHost::new();
     host.set_file(FileId("a.xcss".into()), 1, ".button {} .other {}")

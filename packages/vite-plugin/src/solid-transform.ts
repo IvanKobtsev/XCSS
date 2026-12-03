@@ -1,7 +1,7 @@
 import ts from 'typescript'
 
 // Keep the original expressions inside getters so Solid owns their tracking.
-export function transformSolid(code: string, id: string, variableNames?: import('./xvars.js').VariableNames | null) {
+export function transformSolid(code: string, id: string, variableNames?: import('./xvars.js').VariableNames | null, stateAttributes?: import('./xstate.js').StateAttributes | null) {
   const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
   const edits: { start: number; end: number; text: string }[] = []
   function textFor(node: ts.Node): string {
@@ -18,7 +18,7 @@ export function transformSolid(code: string, id: string, variableNames?: import(
     if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
       ts.isIdentifier(node.tagName) && /^[a-z]/.test(node.tagName.text)) {
       const attrs = node.attributes.properties
-      if (attrs.some(a => ts.isJsxSpreadAttribute(a) || ts.isJsxAttribute(a) && ['xClass', 'xVars'].includes(a.name.getText(source)))) {
+      if (attrs.some(a => ts.isJsxSpreadAttribute(a) || ts.isJsxAttribute(a) && ['xClass', 'xVars', 'xState'].includes(a.name.getText(source)))) {
         const fields = attrs.map(a => {
           if (ts.isJsxSpreadAttribute(a)) return `() => (${textFor(a.expression)})`
           const name = a.name.getText(source)
@@ -30,7 +30,7 @@ export function transformSolid(code: string, id: string, variableNames?: import(
           if (edits[i].start >= node.attributes.pos && edits[i].end <= node.attributes.end) edits.splice(i, 1)
         }
         edits.push({ start: node.attributes.pos, end: node.attributes.end,
-          text: ` {...__xcssSolidProps([${fields.join(',')}]${variableNames === undefined ? '' : ', JSON.parse(' + JSON.stringify(JSON.stringify(variableNames)) + ')'})} ` })
+          text: ` {...__xcssSolidProps([${fields.join(',')}]${variableNames === undefined ? '' : ', JSON.parse(' + JSON.stringify(JSON.stringify(variableNames)) + '), JSON.parse(' + JSON.stringify(JSON.stringify(stateAttributes ?? null)) + ')'})} ` })
       }
     }
   }
