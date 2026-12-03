@@ -292,14 +292,14 @@ impl Collector<'_> {
         match node.kind() {
             Kind::ImportSpecifier => self.import(node),
             Kind::ImportClause => {
-                if let Some(name) = node.as_import_clause().name() {
-                    if let Some(module) = styles_module(self.checker, self.snapshot, name) {
-                        self.navigation(
-                            node_range(self.file, name),
-                            NavigationTarget::Module(module),
-                            Some("xcssImport"),
-                        );
-                    }
+                if let Some(name) = node.as_import_clause().name()
+                    && let Some(module) = styles_module(self.checker, self.snapshot, name)
+                {
+                    self.navigation(
+                        node_range(self.file, name),
+                        NavigationTarget::Module(module),
+                        Some("xcssImport"),
+                    );
                 }
             }
             Kind::ObjectLiteralExpression => self.variables(node),
