@@ -12,7 +12,7 @@ test('loading another module refreshes the existing shared utility stylesheet',a
  await expect(page.locator('#util-utility')).toHaveCSS('padding-left','12px')
  await page.evaluate(async()=>{
   const path='/src/browser-lazy-utils.xcss'
-  const { styles }=await import(/* @vite-ignore */ path)
+  const { default: styles }=await import(/* @vite-ignore */ path)
   const element=document.createElement('div');element.id='util-lazy';element.className=styles.lazy;document.body.append(element)
  })
  await expect(page.locator('#util-lazy')).toHaveCSS('padding-top','20px')
