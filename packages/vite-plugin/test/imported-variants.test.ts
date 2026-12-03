@@ -5,6 +5,7 @@ import { normalizePath } from 'vite'
 import { expect, test } from 'vitest'
 import xcss from '../src/index.js'
 import { createCssId } from '../src/internal.js'
+import { compilerTimeout } from './integration-timeouts.js'
 
 async function fixture(configured: boolean) {
   const parent = fileURLToPath(new URL('../../../target/vite-imported-variants/', import.meta.url))
@@ -46,7 +47,7 @@ for (const framework of ['react', 'solid'] as const) test(`${framework} maps imp
   expect(updated.code).not.toContain('["pending",')
   await (plugin.load as Function).call(context, createCssId(normalizePath(css)))
   expect(warnings.some(warning => warning.includes("'pending'"))).toBe(true)
-})
+}, compilerTimeout)
 
 test('relative imports without tsconfig and missing sources remain advisory', async () => {
   const { root, dto, css } = await fixture(false)
@@ -67,4 +68,4 @@ test('relative imports without tsconfig and missing sources remain advisory', as
   ;(plugin.buildStart as Function).call(context)
   await load()
   expect(warnings).toEqual([])
-})
+}, compilerTimeout)
