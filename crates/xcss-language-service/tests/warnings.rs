@@ -2,6 +2,87 @@ use xcss_language_service::LanguageService;
 use xcss_source::FileId;
 
 #[test]
+fn duplicate_properties_warn_on_each_repeated_name() {
+    let mut service = LanguageService::new();
+    let file = FileId("a.xcss".into());
+    let source =
+        ".box {\n  width: 12px;\n  height: 20px;\n  width: 20px;\n  WIDTH: 30px !important;\n}";
+    service.set_file(file.clone(), 1, source.into()).unwrap();
+    let snapshot = service.snapshot();
+    assert!(snapshot.diagnostics(&file).is_empty());
+    let warnings = snapshot.warnings(&file);
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    for (warning, line) in warnings.iter().zip([3, 4]) {
+        assert_eq!(warning.code, "XC-519");
+        assert_eq!(warning.category, "duplicate-property");
+        assert_eq!(warning.range.start.line, line);
+        assert_eq!(warning.range.start.character, 2);
+        assert_eq!(warning.range.end.character, 7);
+    }
+    assert_eq!(
+        warnings[0].message,
+        "Property 'width' is declared more than once in this block."
+    );
+}
+
+#[test]
+fn duplicate_properties_respect_block_boundaries_and_css_names() {
+    let mut service = LanguageService::new();
+    let file = FileId("a.global.xcss".into());
+    let source = r#"
+.box {
+    width: 12px;
+    &:hover { width: 20px; }
+    @media (width > 100px) { width: 30px; width: 40px; }
+    w\69 dth: 20px;
+    --Size: 1px;
+    --size: 2px;
+    --Size: 3px;
+    -webkit-transform: none;
+    transform: none;
+    margin: 0;
+    margin-left: 1px;
+}
+.box { width: 50px; }
+.other { width: 60px; }
+@raw { .raw { width: 1px; width: 2px; } }
+"#;
+    service.set_file(file.clone(), 1, source.into()).unwrap();
+    let warnings = service.snapshot().warnings(&file);
+    let duplicates: Vec<_> = warnings.iter().filter(|w| w.code == "XC-519").collect();
+    assert_eq!(duplicates.len(), 3, "{warnings:?}");
+    assert_eq!(
+        duplicates
+            .iter()
+            .map(|w| w.range.start.line)
+            .collect::<Vec<_>>(),
+        [4, 5, 8]
+    );
+}
+
+#[test]
+fn duplicate_properties_support_suppression_and_revision_updates() {
+    for newline in ["\n", "\r\n"] {
+        let mut service = LanguageService::new();
+        let file = FileId("a.xcss".into());
+        let source =
+            ".box {\n width: 12px;\n // @xcss-ignore xc-519\n width: 20px;\n width: 30px;\n}"
+                .replace('\n', newline);
+        service.set_file(file.clone(), 1, source).unwrap();
+        let old = service.snapshot();
+        let warnings = old.warnings(&file);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(warnings[0].code, "XC-519");
+        assert_eq!(warnings[0].range.start.line, 4);
+        service
+            .set_file(file.clone(), 2, ".box { width: 12px; }".into())
+            .unwrap();
+        assert!(service.snapshot().warnings(&file).is_empty());
+        assert_eq!(old.warnings(&file).len(), 1);
+    }
+}
+
+#[test]
 fn constants_and_callable_parameters_warn_by_bound_declaration() {
     let mut service = LanguageService::new();
     let file = FileId("a.xcss".into());
@@ -186,6 +267,8 @@ fn unused_variables_warn_at_every_declaration_in_source_order() {
     service.set_file(file.clone(), 1, "@vars { --z = 1px; --used = 2px; }\n.a { --z: 3px; --raw: 20px; --raw: 30px; width: --used; }\n.b { --used: 4px; }".into()).unwrap();
     let snapshot = service.snapshot();
     let warnings = snapshot.warnings(&file);
+    assert_eq!(warnings.iter().filter(|w| w.code == "XC-519").count(), 1);
+    let warnings: Vec<_> = warnings.iter().filter(|w| w.code == "XC-511").collect();
     assert_eq!(warnings.len(), 4, "{warnings:?}");
     assert_eq!(
         warnings

@@ -14,6 +14,31 @@ impl ServiceSnapshot {
     pub fn warnings(&self, file: &FileId) -> Vec<Warning> {
         let mut warnings = self.class_warning_inputs(file);
         if let Some(parse) = self.0.syntax(file) {
+            for block in parse.tree.descendants().filter(|node| node.block.is_some()) {
+                let mut properties = std::collections::BTreeSet::new();
+                for declaration in block
+                    .children
+                    .iter()
+                    .filter_map(|node| parse.declaration(node))
+                {
+                    let property = xcss_syntax::ast::decode_identifier(declaration.property);
+                    let key = if property.starts_with("--") {
+                        property.clone()
+                    } else {
+                        property.to_ascii_lowercase()
+                    };
+                    if !properties.insert(key) {
+                        warnings.push(Warning {
+                            code: "XC-519",
+                            category: "duplicate-property",
+                            message: format!(
+                                "Property '{property}' is declared more than once in this block."
+                            ),
+                            range: self.css_range(file, declaration.property_range),
+                        });
+                    }
+                }
+            }
             let reads: std::collections::BTreeSet<_> = self
                 .0
                 .references()

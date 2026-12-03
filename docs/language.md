@@ -351,6 +351,14 @@ These warning codes are stable and never make a check fail:
 | XC-516 | Missing variant export |
 | XC-517 | Unsupported imported variant type |
 | XC-518 | Missing imported variant class |
+| XC-519 | Duplicate CSS property in the same block |
+
+XC-519 warns on each repeated property name within a single declaration block,
+including nested rules and conditional blocks. Separate blocks are checked
+independently. Standard property names are case-insensitive; custom property
+names are case-sensitive. Values and `!important` do not affect this check.
+Intentional fallback declarations can be suppressed with
+`// @xcss-ignore xc-519` immediately before the repeated property's line.
 
 XC-511 warns on each `@vars` or vanilla custom property declaration whose
 variable has no reads anywhere in the declaring module. Reads include shorthand
