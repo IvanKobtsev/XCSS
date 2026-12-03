@@ -5,8 +5,8 @@ import { Compiler } from '../index.js'
 
 const config = { path: 'tsconfig.json', text: '{"compilerOptions":{"strict":true,"jsx":"preserve","module":"esnext","moduleResolution":"bundler"},"files":["app.tsx"]}' }
 const prelude = `
-import { styles as b } from './button.xcss';
-import { styles as f } from './form.xcss';
+import { b } from './button-styles';
+import { f } from './form-styles';
 ${readFileSync(new URL('../../vite-plugin/src/types.ts', import.meta.url), 'utf8')}
 declare global { namespace JSX { interface IntrinsicElements { div: any } } }
 `
@@ -14,7 +14,7 @@ test('native plans drive every compilation path and stale levels are cleared', (
   const c = new Compiler()
   c.setFile('button.xcss', 1, '@util paint { color: red; } .root { @:paint; }')
   c.setFile('form.xcss', 1, '.root { @:paint; }')
-  const plan = c.planClassUsage(config.path, [config, { path: 'app.tsx', text: prelude + `
+  const plan = c.planClassUsage(config.path, [config, { path: 'button-styles.ts', text: "import styles from './button.xcss'; export const b = styles;" }, { path: 'form-styles.ts', text: "import styles from './form.xcss'; export const f = styles;" }, { path: 'app.tsx', text: prelude + `
 function Button(props: { className?: ClassName }) { return <div xClass={[b.root, props.className]}/>; }
 function Form() { return <Button className={[[f.root], false, 'global']}/>; }
 ` }])
@@ -40,7 +40,7 @@ test('native rejects style cycles without producing artifacts', () => {
   const c = new Compiler()
   c.setFile('button.xcss', 1, '.root { color: red; }')
   c.setFile('form.xcss', 1, '.root { color: blue; }')
-  const plan = c.planClassUsage(config.path, [config, { path: 'app.tsx', text: prelude + `
+  const plan = c.planClassUsage(config.path, [config, { path: 'button-styles.ts', text: "import styles from './button.xcss'; export const b = styles;" }, { path: 'form-styles.ts', text: "import styles from './form.xcss'; export const f = styles;" }, { path: 'app.tsx', text: prelude + `
 function Button(props: { className?: ClassName }) { return <Form className={[b.root, props.className]}/>; }
 function Form(props: { className?: ClassName }) { return <Button className={[[f.root], props.className]}/>; }
 ` }])

@@ -10,6 +10,7 @@ use xcss_analysis::{AnalysisSnapshot, ModuleInterface};
 use xcss_source::{Diagnostic, FileId, SourceFile};
 
 mod cascade;
+mod connection;
 mod diagnostics;
 mod editor;
 mod variants;
@@ -35,7 +36,7 @@ pub fn declaration(file: &FileId, interface: &ModuleInterface, precise: bool) ->
     let quote = |s: &str| serde_json::to_string(s).unwrap();
     let mut text = String::from(CLASS_NAME);
     let module = quote(&file.0);
-    text.push_str("export declare const styles: {\n");
+    text.push_str("declare const styles: {\n");
     for class in &interface.classes {
         text.push_str(&format!(
             "  {}: ClassName & {{ readonly __xcssClassExport__: {}; readonly __xcssClassModule__: {module} }};\n",
@@ -43,15 +44,7 @@ pub fn declaration(file: &FileId, interface: &ModuleInterface, precise: bool) ->
             quote(class)
         ));
     }
-    text.push_str("};\nexport declare const cssVars: {\n");
-    for (key, variable) in &interface.variables {
-        text.push_str(&format!(
-            "  readonly {}: {};\n",
-            quote(key),
-            quote(&variable.scoped_name)
-        ));
-    }
-    text.push_str("};\ntype Groups = {\n");
+    text.push_str("};\nexport default styles;\ntype Groups = {\n");
     for (group, members) in &interface.variants {
         let unresolved = interface.unresolved_variants.contains(group);
         let group = quote(group);

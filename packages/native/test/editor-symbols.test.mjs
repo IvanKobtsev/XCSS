@@ -22,7 +22,7 @@ test('constant and parameter completions preserve sigils, kinds and UTF-16 edits
 
 test('variable completions carry authored CSS names and exported TypeScript keys', () => {
   const service = new LanguageService()
-  const css = '@vars { --gap = 1px; } .a { /* 😀 */ color: var(--pre, red); width: --external; }'
+  const css = '@vars { --gap = 1px; } .a { /* 😀 */ custom: var(--pre, red); width: --external; }'
   service.setFile('a.xcss', 1, css)
   service.setFile('theme.global.xcss', 1, ':root { --brand-color: red; }')
   const character = css.indexOf('--pre')
@@ -32,26 +32,26 @@ test('variable completions carry authored CSS names and exported TypeScript keys
     label: '--brand-color', kind: 'variable', newText: '--brand-color',
     range: { start: { line: 0, character }, end: { line: 0, character: character + 5 } },
   })
-  const ts = 'import { cssVars as vars } from "./a.xcss"; /* 😀 */ vars[""];'
+  const ts = 'import styles from "./a.xcss"; /* 😀 */ <div xVars={{ "": 1 }} />;'
   service.setTypescriptProject('tsconfig.json')
-  service.setTypescriptFile('tsconfig.json', 1, '{"files":["app.ts"]}')
-  service.setTypescriptFile('app.ts', 1, ts)
-  const position = { line: 0, character: ts.indexOf('["') + 2 }
-  const gap = service.completion('app.ts', position).find(item => item.label === 'gap')
+  service.setTypescriptFile('tsconfig.json', 1, '{"compilerOptions":{"jsx":"preserve"},"files":["app.tsx"]}')
+  service.setTypescriptFile('app.tsx', 1, ts)
+  const position = { line: 0, character: ts.indexOf('"":') + 1 }
+  const gap = service.completion('app.tsx', position).find(item => item.label === 'gap')
   assert.deepEqual(gap, {
     label: 'gap', kind: 'variable', newText: 'gap',
     range: { start: position, end: position },
   })
-  assert.ok(!service.completion('app.ts', position).some(item => item.label === 'brandColor'))
+  assert.ok(!service.completion('app.tsx', position).some(item => item.label === 'brandColor'))
 })
 
 test('definition details and TypeScript token kinds use the same source ranges', () => {
   const service = new LanguageService()
-  const uri = 'app.ts'
-  const source = 'import { cssVars as vars } from "./theme.xcss"; /* 😀 */ vars.buttonWidth;'
+  const uri = 'app.tsx'
+  const source = 'import styles from "./theme.xcss"; /* 😀 */ <div xVars={{ buttonWidth: "1px" }} />;'
   service.setFile('theme.xcss', 1, '@vars { --button-width: length; }')
   service.setTypescriptProject('tsconfig.json')
-  service.setTypescriptFile('tsconfig.json', 1, '{"files":["app.ts"]}')
+  service.setTypescriptFile('tsconfig.json', 1, '{"compilerOptions":{"jsx":"preserve"},"files":["app.tsx"]}')
   service.setTypescriptFile(uri, 1, source)
   const start = { line: 0, character: source.indexOf('buttonWidth') }
   const details = service.definitionDetails(uri, start)
@@ -59,7 +59,7 @@ test('definition details and TypeScript token kinds use the same source ranges',
   assert.equal(details.targets[0].uri, 'theme.xcss')
   const { tokenTypes } = languageServiceCapabilities()
   assert.deepEqual(service.document(uri).tokens.map(item => [tokenTypes[item.tokenType], source.slice(item.character, item.character + item.length)]), [
-    ['xcssImport', 'cssVars'], ['xcssImport', 'vars'], ['xcssProvidedVariable', 'buttonWidth'],
+    ['xcssImport', 'styles'], ['xcssProvidedVariable', 'buttonWidth'],
   ])
   assert.deepEqual(service.document(uri, false).tokens, [])
 })
@@ -68,10 +68,10 @@ test('class, group and member locations and completion cross the native boundary
   assert.equal(languageServiceCapabilities().apiVersion, 9)
   const service = new LanguageService()
   const css = '.primary {} .secondary {}\n@variants Button: .primary, .secondary;'
-  const ts = 'import { styles, type Variants as V } from "./theme.xcss";\n/* 😀 */ styles.primary; const value: V<"Button"> = "primary";'
+  const ts = 'import styles, { type Variants as V } from "./theme.xcss";\n/* 😀 */ styles.primary; const value: V<"Button"> = "primary";'
   service.setFile('theme.xcss', 1, css)
   service.setTypescriptProject('tsconfig.json')
-  service.setTypescriptFile('tsconfig.json', 1, '{"files":["app.ts"]}')
+  service.setTypescriptFile('tsconfig.json', 1, '{"compilerOptions":{"jsx":"preserve"},"files":["app.ts"]}')
   service.setTypescriptFile('app.ts', 1, ts)
   const character = ts.split('\n')[1].indexOf('"primary"') + 1
   const position = { line: 1, character }

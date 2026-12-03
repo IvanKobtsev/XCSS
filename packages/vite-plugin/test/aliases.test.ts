@@ -17,7 +17,7 @@ async function fixture() {
   await writeFile(join(root, 'tsconfig.json'), '{"extends":"./base.json"}')
   await writeFile(join(root, 'src/recipes.xcss'), '@injection picture { background: url("@assets/icon.svg?q=1#part"); } @util masked { mask: url(@assets/icon.svg); }')
   await writeFile(join(root, 'src/deep/main.xcss'), '@import { picture, masked } from "@styles/recipes.xcss"; .a { @:masked; @:picture; }')
-  await writeFile(join(root, 'entry.js'), 'import { styles } from "./src/deep/main.xcss"; console.log(styles.a);')
+  await writeFile(join(root, 'entry.js'), 'import styles from "./src/deep/main.xcss"; console.log(styles.a);')
   return root
 }
 

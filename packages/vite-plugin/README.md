@@ -9,7 +9,7 @@ export default defineConfig({ plugins: [xcss()] })
 ```
 
 ```ts
-import { styles } from './button.xcss'       // inject/extract CSS, export class names
+import styles from './button.xcss'       // inject/extract CSS, export class names
 import './reset.xcss'                   // side-effect styles
 import text from './button.xcss?inline' // processed CSS, no injection
 import href from './button.xcss?url'    // stylesheet URL
@@ -44,7 +44,7 @@ It lets ordinary TypeScript accept XCSS imports and the `Variants` type:
 ```
 
 ```ts
-import { styles, type Variants } from './Button.xcss'
+import styles, { type Variants } from './Button.xcss'
 interface ButtonProps { variant: Variants<'Button'> }
 ```
 
@@ -112,12 +112,12 @@ Custom components keep their original JSX and props.
 ```
 
 ```tsx
-import { styles, cssVars } from './Box.xcss'
+import styles from './Box.xcss'
 import { px } from '@cross-css/vite/units'
 
 export function Box({ width }: { width: number }) {
   return <div className={styles.box} style={{ height: '200px' }}
-    xVars={{ [cssVars.providedWidth]: px(width) }} />
+    xVars={{ providedWidth: px(width) }} />
 }
 ```
 
@@ -127,7 +127,7 @@ The runtime merges `xVars` into `style` on intrinsic elements, including when
 
 Run `xcss check --project tsconfig.app.json` to check that each key resolves to a
 custom property and that its value matches the XCSS contract. Every non-global
-variable used or declared in a module is exported through `cssVars`; only
+variable used or declared in a module is available through `xVars` aliases; only
 `@vars` names receive suffixes. Inferred-contract mismatches warn. Unit helpers such as
 `px`, `percentage`, and `vh` accept a finite number or numeric string and
 preserve the unit in the return type. Compatible literals work directly. For
@@ -135,12 +135,22 @@ reusable maps, keep literal values narrow with `as const` or use a unit helper. 
 explicit `CssValue<'length'>` assertion for a dynamic CSS string whose type you
 know, such as a constructed `calc()` expression.
 
+
+Each TS/TSX file may default-import only one XCSS module; that module owns its
+classes and `xVars` aliases. Additional named, type-only, and side-effect imports
+are allowed. `xVars` accepts known aliases such as `boxHeight`, including through
+JSX spreads. It requires a default import and rejects raw `--...` keys; use
+`style` for raw custom properties. `Variants` remains a named type export.
+
+Migration: replace `import { styles, cssVars }` with `import styles`, and
+`xVars={{ [cssVars.boxHeight]: px(20) }}` with `xVars={{ boxHeight: px(20) }}`.
+
 ## Global styles
 
 Files ending in `.global.xcss` load automatically before module CSS, in sorted
 project-relative path order. No TSX import is required. Their class and keyframe
 names remain unchanged; `@vars` names still receive suffixes. Ordinary variables
-on `:root` become project-wide variables and stay out of module `cssVars` exports.
+on `:root` become project-wide variables and stay out of module `xVars` aliases.
 A `:root` variable in a regular module produces a warning.
 
 Undeclared variables infer types from their CSS use sites. Use
@@ -159,7 +169,7 @@ required.
 
 ```tsx
 import type { ClassName } from '@cross-css/vite/types'
-import { styles } from './Box.xcss'
+import styles from './Box.xcss'
 
 export function Box({ active, className }: { active: boolean; className?: ClassName }) {
   return <div className="global" xClass={[styles.box, active && styles.active, className]} />

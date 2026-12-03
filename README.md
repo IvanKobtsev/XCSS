@@ -52,12 +52,15 @@ export default defineConfig({ plugins: [xcss()] })
 ```
 
 ```ts
-import { styles } from './button.xcss'
+import styles from './button.xcss'
 import inlineCss from './button.xcss?inline'
 import stylesheetUrl from './button.xcss?url'
 ```
 
-The named `styles` export maps local class names to generated class strings.
+The default `styles` export maps local class names to generated class strings.
+Each TS/TSX file connects to one default-imported XCSS module. Additional named,
+type-only, and side-effect imports are allowed. `xVars` uses aliases from the
+connected module, for example `xVars={{ boxHeight: px(20) }}`.
 Side-effect imports also work. Inline imports return processed CSS
 without injecting it; URL imports return a stylesheet URL. XCSS owns scoping;
 Vite handles plain CSS delivery, extraction, assets, and native CSS imports.
@@ -153,7 +156,7 @@ Create `Button.xcss` and import its named exports.
 ```
 
 ```tsx
-import { styles, cssVars, type Variants } from './Button.xcss'
+import styles, { type Variants } from './Button.xcss'
 import { px } from '@cross-css/vite/units'
 
 export function Button({ tone, width }: { tone: Variants<'Tone'>; width: number }) {
@@ -161,7 +164,7 @@ export function Button({ tone, width }: { tone: Variants<'Tone'>; width: number 
     <button
       className="global-button"
       xClass={[styles.button, tone]}
-      xVars={{ [cssVars.buttonWidth]: px(width) }}
+      xVars={{ buttonWidth: px(width) }}
     >
       Continue
     </button>
@@ -180,10 +183,8 @@ and circular style passing is an error. Use `@unlayered { .rule { ... } }` for s
 rules outside the generated layers. See [component cascade layers](docs/generation.md#component-cascade-layers)
 for the rules, utility behavior, and native APIs.
 
-With `noUncheckedIndexedAccess` enabled, TypeScript treats keys in the
-bundled `cssVars` declaration as potentially absent. For a variable declared
-in the stylesheet, use `[cssVars.buttonWidth!]` as the computed key.
-`xcss check` verifies that the export exists.
+`xVars` keys are aliases from the connected module, so no computed keys or
+non-null assertions are needed. `xcss check` verifies each alias and value.
 
 ### Check your setup
 

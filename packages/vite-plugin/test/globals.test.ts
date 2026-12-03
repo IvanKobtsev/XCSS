@@ -29,7 +29,7 @@ it('loads global files without any XCSS import and emits them before module CSS 
     const css = outputs.flatMap(file => file.type === 'asset' && file.fileName.endsWith('.css') ? [file.source] : []).join('\n')
     expect(css).toContain('.reset {')
     expect(css.indexOf('--theme: red')).toBeLessThan(css.indexOf('--theme: blue'))
-    await writeFile(join(root, 'app.ts'), 'import "./a-reset.global.xcss"; import { styles } from "./box.xcss"; document.body.className = styles.box')
+    await writeFile(join(root, 'app.ts'), 'import "./a-reset.global.xcss"; import styles from "./box.xcss"; document.body.className = styles.box')
     await writeFile(join(root, 'box.xcss'), '.box { color: --theme; }')
     const second = await build({ ...config, plugins: [xcss()], build: { write: false, minify: false, cssMinify: false } })
     const files = (Array.isArray(second) ? second : [second]).flatMap(result => 'output' in result ? result.output : [])

@@ -109,6 +109,7 @@ pub struct NativeClassSite {
 
 #[napi(object, object_from_js = false)]
 pub struct NativeClassUsagePlan {
+    pub connections: BTreeMap<String, String>,
     pub cascade_levels: BTreeMap<String, u32>,
     pub sites: Vec<NativeClassSite>,
     pub diagnostics: Vec<NativeDiagnostic>,
@@ -319,6 +320,19 @@ impl Compiler {
         })?;
         self.assets.planned_names = Some(std::sync::Arc::new(names));
         Ok(NativeClassUsagePlan {
+            connections: plan
+                .connections
+                .into_iter()
+                .map(|(file, owner)| {
+                    (
+                        file.0
+                            .split_once("__xcss_project_root__/")
+                            .map_or(file.0.as_str(), |(_, p)| p)
+                            .to_owned(),
+                        owner.0,
+                    )
+                })
+                .collect(),
             cascade_levels: self
                 .assets
                 .cascade_levels

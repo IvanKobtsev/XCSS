@@ -258,6 +258,7 @@ origins: Array<NativeClassOrigin>
 }
 
 export interface NativeClassUsagePlan {
+connections: Record<string, string>
 cascadeLevels: Record<string, number>
 sites: Array<NativeClassSite>
 diagnostics: Array<NativeDiagnostic>

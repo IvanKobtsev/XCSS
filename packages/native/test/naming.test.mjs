@@ -11,7 +11,7 @@ test('xClass positions do not allocate names or change CSS', () => {
   const before = compiler.compile('a.xcss').artifacts[0]
   const plan = tuple => compiler.planClassUsage('tsconfig.json', [
     { path: 'tsconfig.json', text: JSON.stringify({ compilerOptions: { strict: true, jsx: 'preserve', module: 'esnext', moduleResolution: 'bundler' }, files: ['app.tsx'] }) },
-    { path: 'app.tsx', text: `import { styles } from './a.xcss'; const element = <div xClass={${tuple}} />;` },
+    { path: 'app.tsx', text: `import styles from './a.xcss'; const element = <div xClass={${tuple}} />;` },
   ])
   for (const tuple of ['[styles.a, styles.b]', '[styles.b, false, styles.a]']) {
     const result = plan(tuple)

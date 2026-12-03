@@ -1,19 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use xcss_source::{DiagnosticPart as Part, diagnostic_message as message};
 
-use tsrs_ast::{self as ast, Kind, Node, NodeFlags, SourceFile, Symbol, SymbolFlags};
+use tsrs_ast::{self as ast, Kind, Node, SourceFile, Symbol, SymbolFlags};
 use tsrs_checker::{Checker, LiteralValue, Type, TypeFlags};
 use tsrs_compiler::{Context, Program};
 use tsrs_core::P;
-use xcss_analysis::{
-    AnalysisSnapshot, DIMENSION_UNITS, VALUE_KINDS, ValueType, VariableContract, infer_type,
-};
+use xcss_analysis::{AnalysisSnapshot, DIMENSION_UNITS, VALUE_KINDS, ValueType, infer_type};
 use xcss_source::{Diagnostic, FileId, TextRange};
 
 use crate::Project;
 use crate::diagnostics::{
     contextual_groups, node_range, project_file, string_type, styles_module, stylesheet,
-    variable_member_error,
 };
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -25,6 +22,7 @@ pub struct ClassOrigin {
 
 #[derive(Default)]
 pub struct ClassUsagePlan {
+    pub connections: BTreeMap<FileId, FileId>,
     pub cascade_levels: BTreeMap<FileId, u32>,
     pub injected_variables: BTreeSet<(FileId, String)>,
     pub sites: BTreeMap<FileId, Vec<ClassSite>>,
@@ -76,25 +74,6 @@ pub(crate) fn check(
     project: &Project,
     snapshot: &AnalysisSnapshot,
 ) -> ClassUsagePlan {
-    let variables: BTreeMap<&str, Vec<(&FileId, &VariableContract)>> = snapshot
-        .files()
-        .flat_map(|file| {
-            snapshot
-                .module_interface(file)
-                .into_iter()
-                .flat_map(move |interface| {
-                    interface
-                        .variables
-                        .values()
-                        .map(move |variable| (file, variable))
-                })
-        })
-        .fold(BTreeMap::new(), |mut map, (file, variable)| {
-            map.entry(variable.scoped_name.as_str())
-                .or_default()
-                .push((file, variable));
-            map
-        });
     let contracts = program
         .get_source_file(CONTRACT_PATH)
         .map(|file| {
@@ -114,6 +93,7 @@ pub(crate) fn check(
     let mut diagnostics = Vec::new();
     let mut injected = BTreeSet::new();
     let mut sites = BTreeMap::new();
+    let mut connections = BTreeMap::new();
     let context = Context::default();
     for &file in program.source_files() {
         let name = file.file_name();
@@ -138,13 +118,18 @@ pub(crate) fn check(
             continue;
         };
         let mut checker = program.get_type_checker_for_file_exclusive(&context, file);
-        let imports = imported_modules(&mut checker, snapshot, file.as_node());
+        let (owner, errors) = crate::connection::resolve(&mut checker, snapshot, file, &id);
+        let ambiguous = !errors.is_empty();
+        diagnostics.extend(errors);
+        if let Some(owner) = &owner {
+            connections.insert(id.clone(), owner.clone());
+        }
         let mut check = Check {
-            imports,
+            owner,
+            ambiguous,
             injected: &mut injected,
             file,
             id: &id,
-            variables: &variables,
             contracts: &contracts,
             diagnostics: &mut diagnostics,
             snapshot,
@@ -157,6 +142,7 @@ pub(crate) fn check(
     let (cascade_levels, cascade_diagnostics) = crate::cascade::plan(program, project, snapshot);
     diagnostics.extend(cascade_diagnostics);
     ClassUsagePlan {
+        connections,
         cascade_levels,
         sites,
         diagnostics,
@@ -167,8 +153,8 @@ pub(crate) fn check(
 struct Check<'a> {
     file: P<SourceFile>,
     id: &'a FileId,
-    variables: &'a BTreeMap<&'a str, Vec<(&'a FileId, &'a VariableContract)>>,
-    imports: BTreeSet<FileId>,
+    owner: Option<FileId>,
+    ambiguous: bool,
     injected: &'a mut BTreeSet<(FileId, String)>,
     contracts: &'a BTreeMap<String, P<Node>>,
     diagnostics: &'a mut Vec<Diagnostic>,
@@ -340,11 +326,6 @@ impl Check<'_> {
         node: P<Node>,
         javascript: Option<&AnalysisSnapshot>,
     ) {
-        if let Some(snapshot) = javascript
-            && let Some(error) = variable_member_error(checker, snapshot, self.file, self.id, node)
-        {
-            self.diagnostics.push(error);
-        }
         if javascript.is_some() {
             let access = match node.kind() {
                 Kind::PropertyAccessExpression => {
@@ -459,7 +440,18 @@ impl Check<'_> {
         expression: Option<P<Node>>,
     ) {
         if name == "xVars" {
-            self.map(checker, ty, range, expression, 0);
+            if self.owner.is_none() {
+                if !self.ambiguous {
+                    self.diagnostics.push(Diagnostic::error(
+                        "XC-012",
+                        self.id,
+                        range,
+                        "xVars requires a default-imported XCSS module.",
+                    ));
+                }
+                return;
+            }
+            self.map_properties(checker, ty, range);
         } else {
             if let Some(expression) = expression {
                 self.variant_value(checker, expression, 0);
@@ -530,88 +522,7 @@ impl Check<'_> {
         Some(result)
     }
 
-    fn map(
-        &mut self,
-        checker: &mut Checker,
-        ty: P<Type>,
-        range: TextRange,
-        expression: Option<P<Node>>,
-        depth: usize,
-    ) {
-        if depth < 64
-            && let Some(expression) = expression
-        {
-            let expression = ast::skip_parentheses(expression);
-            let inner = match expression.kind() {
-                Kind::AsExpression => Some(expression.as_as_expression().expression()),
-                Kind::SatisfiesExpression => {
-                    Some(expression.as_satisfies_expression().expression())
-                }
-                Kind::NonNullExpression => Some(expression.as_non_null_expression().expression()),
-                _ => None,
-            };
-            if let Some(inner) = inner {
-                self.map(checker, ty, range, Some(inner), depth + 1);
-                return;
-            }
-            if expression.kind() == Kind::Identifier
-                && let Some(symbol) = checker.get_symbol_at_location_exported(expression)
-                && let Some(decl) = symbol.value_declaration()
-                && const_variable(decl)
-                && let Some(value) = decl.as_variable_declaration().initializer()
-            {
-                self.map(checker, ty, range, Some(value), depth + 1);
-                return;
-            }
-            if expression.kind() == Kind::ObjectLiteralExpression {
-                let properties = expression
-                    .as_object_literal_expression()
-                    .properties()
-                    .nodes();
-                let mut missing = false;
-                let mut other_dynamic = false;
-                for &property in properties {
-                    if property.kind() == Kind::PropertyAssignment {
-                        let name = property.as_property_assignment().name();
-                        if name.kind() == Kind::ComputedPropertyName {
-                            let key = name.as_computed_property_name().expression();
-                            if variable_member_error(
-                                checker,
-                                self.snapshot,
-                                self.file,
-                                self.id,
-                                key,
-                            )
-                            .is_some()
-                            {
-                                missing = true;
-                            } else {
-                                let key_type = checker.get_type_at_location(key);
-                                other_dynamic |= !key_type.flags().intersects(
-                                    TypeFlags::StringLiteral | TypeFlags::NumberLiteral,
-                                );
-                            }
-                        }
-                    } else {
-                        other_dynamic = true;
-                    }
-                }
-                if missing && !other_dynamic {
-                    self.map_properties(checker, ty, range, true);
-                    return;
-                }
-            }
-        }
-        self.map_properties(checker, ty, range, false);
-    }
-
-    fn map_properties(
-        &mut self,
-        checker: &mut Checker,
-        ty: P<Type>,
-        range: TextRange,
-        missing_key: bool,
-    ) {
+    fn map_properties(&mut self, checker: &mut Checker, ty: P<Type>, range: TextRange) {
         let ty = constraint(checker, ty);
         for &ty in alternatives(&ty) {
             if ty
@@ -627,63 +538,63 @@ impl Check<'_> {
                 self.invalid_map(range);
                 continue;
             }
-            if !missing_key && !checker.get_index_infos_of_type_exported(ty).is_empty() {
+            if !checker.get_index_infos_of_type_exported(ty).is_empty() {
                 self.invalid_map(range);
             }
             for &property in checker.get_properties_of_type_exported(ty) {
                 let key = property.name();
-                if !key.starts_with("--") {
+                let Some(module) = self.owner.as_ref() else {
+                    continue;
+                };
+                let Some(variable) = self
+                    .snapshot
+                    .module_interface(module)
+                    .and_then(|m| m.variables.get(key))
+                else {
                     self.diagnostics.push(Diagnostic::error(
                         "XC-007",
                         self.id,
                         range,
-                        "xVars keys must be CSS custom-property names.",
+                        message!["Unknown xVars key ", Part::single_quote(key), "."],
                     ));
                     continue;
-                }
-                let (actual, value_range) = self.property_value(checker, property, range);
-                let Some(variables) = self.variables.get(key) else {
-                    continue;
                 };
-                for (module, variable) in variables
-                    .iter()
-                    .filter(|(module, _)| self.imports.contains(*module))
-                {
-                    self.injected.insert(((*module).clone(), key.into()));
-                    let members = match &variable.value_type {
-                        ValueType::Unknown => continue,
-                        ValueType::Union(m) => m.clone(),
-                        ty => vec![ty.clone()],
-                    };
-                    let actual = constraint(checker, actual);
-                    let valid = alternatives(&actual).iter().all(|&actual| {
-                        members.iter().any(|ty| {
-                            let ValueType::Named(kind) = ty else {
-                                return false;
-                            };
-                            let expected = checker.get_type_from_type_node(self.contracts[kind]);
-                            accepts(checker, ty, expected, actual)
-                        })
-                    });
-                    if !valid {
-                        let mut diagnostic = Diagnostic::error(
-                            if variable.scoped { "XC-008" } else { "XC-510" },
-                            self.id,
-                            value_range,
-                            message![
-                                "Value for ",
-                                Part::single_quote(key),
-                                " must be a CSS ",
-                                Part::value_type(&variable.value_type),
-                                "."
-                            ],
-                        );
-                        if !variable.scoped {
-                            diagnostic.severity = xcss_source::Severity::Warning;
-                        }
-                        diagnostic.related.push(variable.location.clone());
-                        self.diagnostics.push(diagnostic);
+                let (actual, value_range) = self.property_value(checker, property, range);
+                self.injected
+                    .insert((module.clone(), variable.scoped_name.clone()));
+                let members = match &variable.value_type {
+                    ValueType::Unknown => continue,
+                    ValueType::Union(m) => m.clone(),
+                    ty => vec![ty.clone()],
+                };
+                let actual = constraint(checker, actual);
+                let valid = alternatives(&actual).iter().all(|&actual| {
+                    members.iter().any(|ty| {
+                        let ValueType::Named(kind) = ty else {
+                            return false;
+                        };
+                        let expected = checker.get_type_from_type_node(self.contracts[kind]);
+                        accepts(checker, ty, expected, actual)
+                    })
+                });
+                if !valid {
+                    let mut diagnostic = Diagnostic::error(
+                        if variable.scoped { "XC-008" } else { "XC-510" },
+                        self.id,
+                        value_range,
+                        message![
+                            "Value for ",
+                            Part::single_quote(key),
+                            " must be a CSS ",
+                            Part::value_type(&variable.value_type),
+                            "."
+                        ],
+                    );
+                    if !variable.scoped {
+                        diagnostic.severity = xcss_source::Severity::Warning;
                     }
+                    diagnostic.related.push(variable.location.clone());
+                    self.diagnostics.push(diagnostic);
                 }
             }
         }
@@ -722,7 +633,7 @@ impl Check<'_> {
             range,
             xcss_source::diagnostic_message![
                 xcss_source::DiagnosticPart::code("xVars"),
-                " requires a map with statically known custom-property keys."
+                " requires a map with statically known variable alias keys."
             ],
         ));
     }
@@ -749,13 +660,6 @@ fn constraint(checker: &mut Checker, ty: P<Type>) -> P<Type> {
     } else {
         ty
     }
-}
-
-fn const_variable(node: P<Node>) -> bool {
-    node.kind() == Kind::VariableDeclaration
-        && node
-            .parent()
-            .is_some_and(|parent| parent.flags().intersects(NodeFlags::Const))
 }
 
 fn alternatives(ty: &P<Type>) -> &[P<Type>] {
@@ -792,27 +696,4 @@ fn accepts(checker: &mut Checker, kind: &ValueType, expected: P<Type>, actual: P
         }
         checker.is_type_assignable_to(ty, expected)
     })
-}
-
-fn imported_modules(
-    checker: &mut Checker,
-    snapshot: &AnalysisSnapshot,
-    node: P<Node>,
-) -> BTreeSet<FileId> {
-    let mut modules = BTreeSet::new();
-    if node.kind() == Kind::ImportDeclaration {
-        let specifier = node.as_import_declaration().module_specifier();
-        if let Some(symbol) = checker.get_symbol_at_location_exported(specifier) {
-            for &declaration in symbol.declarations() {
-                if let Some(module) = stylesheet(snapshot, declaration) {
-                    modules.insert(module);
-                }
-            }
-        }
-    }
-    node.for_each_child(&mut |child| {
-        modules.extend(imported_modules(checker, snapshot, child));
-        false
-    });
-    modules
 }

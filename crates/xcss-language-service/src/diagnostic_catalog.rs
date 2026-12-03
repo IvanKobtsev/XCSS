@@ -9,6 +9,8 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("XC-008", "XC-008", "Invalid xVars value"),
     ("XC-009", "XC-009", "Invalid xClass value"),
     ("XC-010", "XC-010", "Circular style passing"),
+    ("XC-011", "XC-011", "Multiple XCSS connections"),
+    ("XC-012", "XC-012", "Missing XCSS connection"),
     ("XC-506", "XC-506", "Undeclared variable"),
     ("XC-507", "XC-507", "Non-global root variable"),
     ("XC-508", "XC-508", "Unknown variable type"),

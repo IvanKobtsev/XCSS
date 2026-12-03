@@ -1,3 +1,4 @@
+import { resolveXVars, type VariableNames } from './xvars.js'
 import type { JSX } from '@solidjs/web'
 import { normalizeProps } from './react/props.js'
 import type { ClassName } from './types.js'
@@ -15,7 +16,7 @@ declare module '@solidjs/web/jsx-runtime' {
   }
 }
 
-export function solidProps(sources: readonly (Record<string, any> | (() => Record<string, any>))[]): Record<string, any> {
+export function solidProps(sources: readonly (Record<string, any> | (() => Record<string, any>))[], variableNames?: VariableNames | null): Record<string, any> {
   const objects = () => sources.map(source => typeof source === 'function' ? source() : source)
   const props = new Proxy({} as Record<string, any>, {
     get: (_, key) => { for (const object of objects().reverse()) if (object != null && key in object) return object[key as string] },
@@ -34,11 +35,13 @@ export function solidProps(sources: readonly (Record<string, any> | (() => Recor
     },
     get style() {
       const style = props.style
+      if (variableNames === null && 'xVars' in props) resolveXVars({ xVars: props.xVars }, null)
       if (props.xVars == null) return style
       const base = typeof style === 'string'
         ? Object.fromEntries(style.split(';').filter(Boolean).map(item => { const i = item.indexOf(':'); return [item.slice(0, i).trim(), item.slice(i + 1).trim()] }))
         : style
-      return { ...base, ...props.xVars }
+      const values = variableNames === undefined ? props.xVars : resolveXVars({ xVars: props.xVars }, variableNames).xVars
+      return { ...base, ...values }
     },
   }
   return new Proxy(rest, {

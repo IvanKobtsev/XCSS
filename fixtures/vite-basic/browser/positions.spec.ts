@@ -11,10 +11,11 @@ test('component cascade layers override specificity in either stylesheet order',
   c.setFile('form.xcss', 1, '.root { color: green; @:fill(green); } @unlayered { .escape { color: purple; } }')
   const plan = c.planClassUsage('tsconfig.json', [
     { path: 'tsconfig.json', text: '{"compilerOptions":{"strict":true,"jsx":"preserve","module":"esnext","moduleResolution":"bundler"},"files":["app.tsx"]}' },
+    ...[['button', 'b'], ['submit', 's'], ['form', 'f']].map(([name, binding]) => ({ path: name + '-styles.ts', text: `import styles from './${name}.xcss'; export const ${binding} = styles;` })),
     { path: 'app.tsx', text: `
-      import { styles as b } from './button.xcss';
-      import { styles as s } from './submit.xcss';
-      import { styles as f } from './form.xcss';
+      import { b } from './button-styles';
+      import { s } from './submit-styles';
+      import { f } from './form-styles';
       type ClassName = string & { readonly __xcssClassName__: true };
       declare global { namespace JSX { interface IntrinsicElements { div: any } } }
       function Button(props: { className?: ClassName }) { return <div xClass={[b.root, props.className]}/>; }

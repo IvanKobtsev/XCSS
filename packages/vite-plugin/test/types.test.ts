@@ -34,7 +34,7 @@ it.each([
 ] as const)('resolves shared class types without framework declarations under %s', (_, resolution) => {
   const program = consumer(`
     import type { ClassName } from '@cross-css/vite/types';
-    import { styles } from './Button.xcss';
+    import styles from './Button.xcss';
     const name: ClassName = styles.button;
     declare const external: string;
     declare const condition: boolean;

@@ -1,7 +1,7 @@
 import ts from 'typescript'
 
 // Keep the original expressions inside getters so Solid owns their tracking.
-export function transformSolid(code: string, id: string) {
+export function transformSolid(code: string, id: string, variableNames?: import('./xvars.js').VariableNames | null) {
   const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
   const edits: { start: number; end: number; text: string }[] = []
   function textFor(node: ts.Node): string {
@@ -30,7 +30,7 @@ export function transformSolid(code: string, id: string) {
           if (edits[i].start >= node.attributes.pos && edits[i].end <= node.attributes.end) edits.splice(i, 1)
         }
         edits.push({ start: node.attributes.pos, end: node.attributes.end,
-          text: ` {...__xcssSolidProps([${fields.join(',')}])} ` })
+          text: ` {...__xcssSolidProps([${fields.join(',')}]${variableNames === undefined ? '' : ', JSON.parse(' + JSON.stringify(JSON.stringify(variableNames)) + ')'})} ` })
       }
     }
   }

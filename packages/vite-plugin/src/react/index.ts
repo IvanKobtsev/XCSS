@@ -1,4 +1,5 @@
 import { createElement as reactCreateElement } from 'react'
+import { resolveXVars } from '../xvars.js'
 import { normalizeProps } from './props.js'
 // Keep the prop augmentation reachable from the published declaration entry.
 import './props.js'
@@ -17,3 +18,16 @@ export const createElement = ((...args: Parameters<typeof reactCreateElement>) =
   const [type, props, ...children] = args
   return reactCreateElement(type, normalizeProps(type, props) as typeof props, ...children)
 }) as typeof reactCreateElement
+
+// Used by the source transform to bind each file's connected variable names.
+export function createXcssRuntime(names: import('../xvars.js').VariableNames | null) {
+  return {
+    jsx(type: string, props: Record<string, unknown>, key?: unknown) {
+      return jsx(type, resolveXVars(props, names), key)
+    },
+    createElement: ((...args: Parameters<typeof reactCreateElement>) => {
+      const [type, props, ...children] = args
+      return createElement(type, props && typeof type === 'string' ? resolveXVars(props, names) : props, ...children)
+    }) as typeof reactCreateElement,
+  }
+}

@@ -11,23 +11,19 @@ import { compilerTimeout, restartTimeout } from './integration-timeouts.js'
 
 const root = fileURLToPath(new URL('./fixtures/react/', import.meta.url))
 interface Fixture {
-  cssVars: Readonly<Record<string, string>>
-  emptyVars: Readonly<Record<string, string>>
   styles: Record<string, string>
   html: string
   variantHtml: string
   originalVariant: string
   ref: unknown
-  element: { key: string | null; props: { ref: unknown } }
+  element: { key: string | null; props: { ref: unknown; style: Record<string, string> } }
   empty: { props: { style: Record<string, string>; className?: string } }
   unchanged: { props: { style: Record<string, string>; className?: string } }
 }
 
 function checkFixture(app: Fixture) {
-  const width = app.cssVars.providedWidth
+  const width = Object.keys(app.element.props.style).find(key => key.startsWith('--provided-width_'))!
   expect(width).toMatch(/^--provided-width_[0-9a-z]{3}$/)
-  expect(Object.keys(app.cssVars)).toEqual(['angle', 'private', 'providedWidth'])
-  expect(app.emptyVars).toEqual({})
   expect(app.html).toContain(`height:200px;${width}:24px`)
   expect(app.html).toContain(`style="${width}:24px" class="${app.styles.box}"`)
   expect(app.html).toContain('<b>A</b><i>B</i>')
@@ -44,7 +40,6 @@ function checkFixture(app: Fixture) {
   expect(app.element.key).toBe('box')
   expect(app.element.props.ref).toBe(app.ref)
   expect(app.empty.props.style).toBe(app.unchanged.props.style)
-  expect(app.unchanged.props.style[width]).toBe('1px')
 }
 
 function config(): InlineConfig {
@@ -76,7 +71,7 @@ it('merges xVars and xClass in a production bundle', async () => {
   if (entry?.type !== 'chunk') throw new Error('Missing Vite entry')
   const app = await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(entry.code).toString('base64')}`) as Fixture
   checkFixture(app)
-  expect(css).toContain(`var(${app.cssVars.providedWidth})`)
+  expect(css).toContain(`var(${Object.keys(app.element.props.style).find(key => key.startsWith('--provided-width_'))})`)
   expect(css).toContain('primary_000')
 }, compilerTimeout)
 

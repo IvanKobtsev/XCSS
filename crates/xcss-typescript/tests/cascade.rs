@@ -10,22 +10,39 @@ fn plan(source: &str) -> xcss_typescript::ClassUsagePlan {
             .unwrap();
     }
     let prelude = r#"
-import { styles as b } from './button.xcss';
-import { styles as s } from './submit.xcss';
-import { styles as f } from './form.xcss';
-import { styles as o } from './other.xcss';
-import { styles as shared } from './shared.xcss';
+import { b } from './button-styles';
+import { s } from './submit-styles';
+import { f } from './form-styles';
+import { o } from './other-styles';
+import { shared } from './shared-styles';
 type ClassName = null | undefined | ((string | number | boolean | readonly ClassName[] | Readonly<Record<string, any>>) & { readonly __xcssClassName__?: true });
 declare global { namespace JSX { interface IntrinsicElements { div: any } } }
 declare function hook(value: unknown): void;
 "#;
-    let project = Project {
+    let mut project = Project {
         config: "tsconfig.json".into(),
         files: [("tsconfig.json", r#"{"compilerOptions":{"strict":true,"jsx":"preserve","module":"esnext","moduleResolution":"bundler"},"files":["app.tsx"]}"#.into()),
             ("app.tsx", format!("{prelude}\n{source}"))].into_iter().map(|(path, text)| {
                 let id = FileId(path.into()); (id.clone(), Arc::new(SourceFile::new(id, 1, text)))
             }).collect(),
     };
+    for (binding, name) in [
+        ("b", "button"),
+        ("s", "submit"),
+        ("f", "form"),
+        ("o", "other"),
+        ("shared", "shared"),
+    ] {
+        let id = FileId(format!("{name}-styles.ts"));
+        project.files.insert(
+            id.clone(),
+            Arc::new(SourceFile::new(
+                id,
+                1,
+                format!("import styles from './{name}.xcss'; export const {binding} = styles;"),
+            )),
+        );
+    }
     class_usage(&project, &host.snapshot()).unwrap()
 }
 fn level(plan: &xcss_typescript::ClassUsagePlan, name: &str) -> u32 {

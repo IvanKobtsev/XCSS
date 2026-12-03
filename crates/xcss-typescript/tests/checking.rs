@@ -29,7 +29,7 @@ fn xclass_accepts_clsx_inputs_and_effective_spreads() {
         (
             "app.tsx",
             r#"
-import { styles } from './a.xcss';
+import styles from './a.xcss';
 declare global { namespace JSX { interface IntrinsicElements { div: any } } }
 type ClassName = string & { readonly __xcssClassName__: true };
 declare const condition: boolean;
@@ -74,11 +74,11 @@ fn empty_variable_dictionary_and_optional_branded_component_input() {
         (
             "app.tsx",
             r#"
-import { styles, cssVars as vars } from './a.xcss';
+import styles from './a.xcss';
 type ClassName = string & { readonly __xcssClassName__: true };
 declare global { namespace JSX { interface IntrinsicElements { div: any } } }
 function Button({ className }: { className?: ClassName }) {
-  return <div xClass={[styles.button, className]} xVars={{ [vars.none]: '2px' }} />;
+  return <div xClass={[styles.button, className]} xVars={{ none: '2px' }} />;
 }
 "#,
         ),
@@ -86,7 +86,7 @@ function Button({ className }: { className?: ClassName }) {
     let diagnostics = check(&p, &host.snapshot()).unwrap();
     assert_eq!(
         diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
-        ["XC-006"],
+        ["XC-007"],
         "{diagnostics:?}"
     );
 }
@@ -108,12 +108,12 @@ fn missing_exports_do_not_cascade_into_container_errors() {
         (
             "app.tsx",
             r#"
-import { styles as s, cssVars as v } from './a.xcss';
+import s from './a.xcss';
 declare global { namespace JSX { interface IntrinsicElements { div: any } } }
 const missing = s.absent;
-const map = { [v.absent]: '2px', [v.width]: '3px' };
+const map = { absent: '2px', width: '3px' };
 <div xClass={[s.button, missing]} xVars={map} />;
-<div xClass={[s.absent, 'plain']} xVars={{ [v.absent]: '2px', '--private': 1 }} />;
+<div xClass={[s.absent, 'plain']} xVars={{ absent: '2px' }} />;
 "#,
         ),
     ]);
@@ -125,7 +125,7 @@ const map = { [v.absent]: '2px', [v.width]: '3px' };
         "{diagnostics:?}"
     );
     assert_eq!(
-        codes.iter().filter(|&&code| code == "XC-006").count(),
+        codes.iter().filter(|&&code| code == "XC-007").count(),
         2,
         "{diagnostics:?}"
     );
@@ -136,7 +136,7 @@ const map = { [v.absent]: '2px', [v.width]: '3px' };
     );
     assert_eq!(
         codes.iter().filter(|&&code| code == "XC-007").count(),
-        0,
+        2,
         "{diagnostics:?}"
     );
 }
@@ -188,6 +188,7 @@ fn provided_vars_check_effective_jsx_maps() {
             --width = 0px;
             --size: length-percentage;
             --private = 0px;
+            --angle = 0deg; --count: integer; --color: color;
         }
     ",
     )
@@ -212,12 +213,12 @@ fn provided_vars_check_effective_jsx_maps() {
         (
             "props.ts",
             r#"
-import { cssVars as a } from './a.xcss';
-import { cssVars as b } from './b.xcss';
+import a from './a.xcss';
+import './b.xcss';
 export declare function px(n: number): `${number}px`;
 export declare function percentage(n: number): `${number}%`;
-export const width = a.width;
-export const ok = { [width]: px(3), [b.angle]: '1rad' as const };
+export const width = 'width';
+export const ok = { [width]: px(3), angle: '1rad' as const };
 export const wrong = { [width]: percentage(3) };
 export declare const maybe: typeof ok | typeof wrong;
 export declare const dynamic: string;
@@ -228,25 +229,22 @@ export declare const typedColor: string & { readonly __xcssCssValue__: 'color' }
         (
             "app.tsx",
             r#"
-import { cssVars as a } from './a.xcss';
-import { cssVars as b } from './b.xcss';
+import a from './a.xcss';
+import './b.xcss';
 import { width, ok, wrong, maybe, px, percentage, dynamic, optional, typedColor } from './props';
 declare global { namespace JSX { interface IntrinsicElements { div: any } } }
 declare function Custom(props: { xVars: unknown }): unknown;
 const unrelated: number = 'ignore';
-const dict = a;
-dict.private;
-b['missing'];
-const misspelled = 'misspelled';
-b[misspelled];
-<div xVars={{ [width]: '2REM', [a.size]: percentage(2), [b.angle]: '1turn', [b.count]: 2, [b.color]: 'red' }} />;
-<div xVars={{ ...ok, [b.color]: typedColor }} />;
+<div xVars={{ missing: px(1) }} />;
+<div xVars={{ misspelled: px(1) }} />;
+<div xVars={{ [width]: '2REM', size: percentage(2), angle: '1turn', count: 2, color: 'red' }} />;
+<div xVars={{ ...ok, color: typedColor }} />;
 <div {...{ xVars: { ...wrong, [width]: px(2) } }} />;
 <div xVars={wrong} {...{ xVars: ok }} />;
 <div xVars={null} />;
 <div xVars={{}} />;
 <div xVars={{ [width]: percentage(2) }} />;
-<div xVars={{ [b.count]: 2.5 }} />;
+<div xVars={{ count: 2.5 }} />;
 <div xVars={maybe} />;
 <div xVars={wrong} {...optional} />;
 <div {...{ xVars: wrong }} />;
@@ -259,9 +257,9 @@ b[misspelled];
         (
             "legacy.jsx",
             r#"
-import { cssVars as a } from './a.xcss';
-a.unknown;
-<div xVars={{ [a.width]: '2%' }} />;
+import a from './a.xcss';
+<div xVars={{ unknown: '1px' }} />;
+<div xVars={{ width: '2%' }} />;
 "#,
         ),
     ]);
@@ -277,16 +275,17 @@ a.unknown;
     assert_eq!(
         actual,
         [
-            ("XC-006", "'missing'"),
-            ("XC-006", "misspelled"),
+            ("XC-007", "{ missing: px(1) }"),
+            ("XC-007", "{ misspelled: px(1) }"),
             ("XC-008", "percentage(2)"),
             ("XC-008", "2.5"),
             ("XC-008", "maybe"),
             ("XC-008", "wrong"),
             ("XC-008", "wrong"),
+            ("XC-007", "{ '--private': px(2) }"),
             ("XC-007", "{ [dynamic]: px(2) }"),
             ("XC-007", "xVars"),
-            ("XC-006", "unknown"),
+            ("XC-007", "{ unknown: '1px' }"),
             ("XC-008", "'2%'"),
         ],
         "{diagnostics:?}"
@@ -310,7 +309,7 @@ fn exact_classes_variants_and_cross_file_jsx() {
         ),
         (
             "Button.tsx",
-            r#"import { styles, type Variants as V } from './Button.xcss';
+            r#"import styles, { type Variants as V } from './Button.xcss';
 import { helper } from 'app/helpers';
 declare global { namespace JSX { interface IntrinsicElements { button: any } } }
 export interface Props { variant: V<'Button'> }
@@ -411,7 +410,7 @@ fn module_isolation_and_alias_resolution() {
         ),
         (
             "index.ts",
-            r#"import { styles as aliased, type Variants as A } from '@/a.xcss';
+            r#"import aliased, { type Variants as A } from '@/a.xcss';
 import { type Variants as B } from './b.xcss';
 aliased.small;
 aliased['large'];
@@ -448,12 +447,9 @@ fn missing_modules_and_config_errors_are_not_hidden() {
         ("tsconfig.json", r#"{"files":["index.ts","client.d.ts"]}"#),
         (
             "client.d.ts",
-            "declare module '*.xcss' { export const styles: Record<string, string>; }",
+            "declare module '*.xcss' { const styles: Record<string, string>; export default styles; }",
         ),
-        (
-            "index.ts",
-            "import { styles as s } from './missing.xcss'; s.anything;",
-        ),
+        ("index.ts", "import s from './missing.xcss'; s.anything;"),
     ]);
     let diagnostics = check(&p, &snapshot).unwrap();
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
@@ -500,17 +496,17 @@ fn inferred_raw_contracts_check_injections_from_any_importer() {
         ),
         (
             "app.tsx",
-            r#"import { cssVars } from './a.xcss';
+            r#"import styles from './a.xcss';
         declare global { namespace JSX { interface IntrinsicElements { div: any } } }
-        const values = { [cssVars.width]: '10px', '--duration': '2s' } as const;
+        const values = { width: '10px', duration: '2s' } as const;
         <div xVars={{ ...values }} />;
-        <div xVars={{ [cssVars.width]: '20%' }} />;
-        <div xVars={{ [cssVars.width]: '2s' }} />;
+        <div xVars={{ width: '20%' }} />;
+        <div xVars={{ width: '2s' }} />;
         <div style={{ '--height': '10px' }} />;"#,
         ),
         (
             "other.tsx",
-            "import { styles } from './a.xcss'; <div className={styles.box} />;",
+            "import styles from './a.xcss'; <div className={styles.box} />;",
         ),
     ]);
     let diagnostics = check(&p, &host.snapshot()).unwrap();
@@ -539,5 +535,100 @@ fn inferred_raw_contracts_check_injections_from_any_importer() {
             .file
             .0,
         "a.xcss"
+    );
+}
+
+#[test]
+fn default_imports_establish_one_connection_and_named_imports_do_not() {
+    let mut host = AnalysisHost::new();
+    for name in ["a", "b"] {
+        host.set_file(
+            FileId(format!("{name}.xcss")),
+            1,
+            "@vars { --box-height: length; } @variants Kind: .root; .root {} ",
+        )
+        .unwrap();
+    }
+    let config = r#"{"compilerOptions":{"strict":true,"jsx":"preserve","module":"esnext","moduleResolution":"bundler","paths":{"@a":["./a.xcss"]}},"files":["app.tsx"]}"#;
+    for (source, expected) in [
+        (
+            "import styles, { type Variants } from './a.xcss'; import type { Variants as Other } from './b.xcss'; import './b.xcss'; <div xVars={{ boxHeight: '20px' }} />",
+            vec![],
+        ),
+        (
+            "import styles from './a.xcss'; import { default as alias } from '@a'; <div xVars={{ boxHeight: '20px' }} />",
+            vec![],
+        ),
+        (
+            "import styles from './a.xcss'; import other from './b.xcss'; <div xVars={{ boxHeight: '20px' }} />",
+            vec!["XC-011"],
+        ),
+        (
+            "import type styles from './a.xcss'; <div xVars={{}} />",
+            vec!["XC-012"],
+        ),
+        (
+            "import * as module from './a.xcss'; <div xVars={null} />",
+            vec!["XC-012"],
+        ),
+        (
+            "import styles from './a.xcss'; <div xVars={{ boxHeight: '2s' }} />",
+            vec!["XC-008"],
+        ),
+        (
+            "import styles from './a.xcss'; <div xVars={{ '--box-height': '2px' }} />",
+            vec!["XC-007"],
+        ),
+    ] {
+        let p = project(&[("tsconfig.json", config), ("app.tsx", source)]);
+        let plan = xcss_typescript::class_usage(&p, &host.snapshot()).unwrap();
+        assert_eq!(
+            plan.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>(),
+            expected,
+            "{source}: {:?}",
+            plan.diagnostics
+        );
+        if expected == ["XC-011"] {
+            assert_eq!(plan.diagnostics[0].related.len(), 1);
+            assert!(plan.connections.is_empty());
+        }
+    }
+}
+
+#[test]
+fn xvars_contracts_and_injections_belong_only_to_the_connected_module() {
+    let mut host = AnalysisHost::new();
+    host.set_file(
+        FileId("a.xcss".into()),
+        1,
+        "@vars { --size: length; } .a { width: --size; }",
+    )
+    .unwrap();
+    host.set_file(
+        FileId("b.xcss".into()),
+        1,
+        "@vars { --size: angle; } .b { rotate: --size; }",
+    )
+    .unwrap();
+    let p = project(&[
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions":{"jsx":"preserve","moduleResolution":"bundler","module":"esnext"},"files":["app.tsx"]}"#,
+        ),
+        (
+            "app.tsx",
+            "import styles from './a.xcss'; import './b.xcss'; const size = '20px' as const; const props = { xVars: { size } }; <div {...props} />",
+        ),
+    ]);
+    let plan = xcss_typescript::class_usage(&p, &host.snapshot()).unwrap();
+    assert!(
+        !plan.diagnostics.iter().any(|d| d.code == "XC-008"),
+        "{:?}",
+        plan.diagnostics
+    );
+    assert_eq!(plan.injected_variables.len(), 1);
+    assert_eq!(
+        plan.injected_variables.iter().next().unwrap().0,
+        FileId("a.xcss".into())
     );
 }

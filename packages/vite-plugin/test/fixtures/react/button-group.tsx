@@ -1,5 +1,5 @@
 import type { ClassName } from '@cross-css/vite/types'
-import { styles } from './buttons.xcss'
+import styles from './buttons.xcss'
 import type { Variants } from './button-variants.xcss'
 
 export function ButtonGroup(props: { className: ClassName; variant: Variants<'Button'> }) {

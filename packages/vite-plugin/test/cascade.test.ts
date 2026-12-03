@@ -24,12 +24,15 @@ async function fixture(linked = false) {
   await writeFile(join(root, 'entry.js'), 'import("./app.tsx")')
   await writeFile(join(root, 'button.xcss'), '.root.root { color: red; }')
   await writeFile(join(root, 'form.xcss'), '.root { color: blue; }')
+  for (const [name, binding] of [['button', 'b'], ['form', 'f'], ['submit', 's']]) {
+    await writeFile(join(root, name + '-styles.ts'), `import styles from './${name}.xcss'; export const ${binding} = styles;`)
+  }
   await writeFile(join(root, 'app.tsx'), source())
   return root
 }
 function source(cycle = false) { return `
-import { styles as b } from './button.xcss';
-import { styles as f } from './form.xcss';
+import { b } from './button-styles';
+import { f } from './form-styles';
 import type { ClassName } from '@cross-css/vite/types';
 declare global { namespace JSX { interface IntrinsicElements { div: any } } }
 export function Button(props: { className?: ClassName }) { return ${cycle ? '<Form className={b.root}/>' : '<div xClass={[b.root, props.className]}/>'}; }
@@ -90,9 +93,9 @@ it('replans dev CSS after TSX changes and rejects cycles', async () => {
 it('resolves typed component passes through path aliases and barrel exports', async () => {
   const root = await fixture()
   await writeFile(join(root, 'tsconfig.json'), '{"compilerOptions":{"strict":true,"jsx":"react","module":"esnext","moduleResolution":"bundler","paths":{"@ui":["./barrel.ts"]}},"include":["*.tsx"]}')
-  await writeFile(join(root, 'button.tsx'), `import { styles } from './button.xcss'; import type { ClassName } from '@cross-css/vite/types'; export function Button(props: { className?: ClassName }) { return <div xClass={[styles.root, props.className]}/>; }`)
+  await writeFile(join(root, 'button.tsx'), `import styles from './button.xcss'; import type { ClassName } from '@cross-css/vite/types'; export function Button(props: { className?: ClassName }) { return <div xClass={[styles.root, props.className]}/>; }`)
   await writeFile(join(root, 'barrel.ts'), 'export { Button as Wrapped } from "./button";')
-  await writeFile(join(root, 'app.tsx'), `import { Wrapped } from '@ui'; import { styles } from './form.xcss'; export function Form() { return <Wrapped className={styles.root}/>; }`)
+  await writeFile(join(root, 'app.tsx'), `import { Wrapped } from '@ui'; import styles from './form.xcss'; export function Form() { return <Wrapped className={styles.root}/>; }`)
   const server = await createServer({ root, configFile: false, logLevel: 'silent', plugins: [xcss()], server: { middlewareMode: true } })
   try {
     const result = await server.pluginContainer.load(createCssId(join(root, 'form.xcss').replaceAll('\\', '/')))
@@ -105,9 +108,9 @@ it('tracks composed ClassName props from linked packages in development and prod
   await writeFile(join(root, 'submit.xcss'), '.root { color: green; }')
   await writeFile(join(root, 'app.tsx'), `
 import type { ClassName } from '@cross-css/vite/types';
-import { styles as b } from './button.xcss';
-import { styles as s } from './submit.xcss';
-import { styles as f } from './form.xcss';
+import { b } from './button-styles';
+import { s } from './submit-styles';
+import { f } from './form-styles';
 export function Button(props: { class?: ClassName }) { return <button xClass={[b.root, props.class]}/>; }
 export function SubmitButton(props: { class?: ClassName }) { return <Button class={[s.root, [props.class, false]]}/>; }
 export function Wrapper(props: { class?: ClassName }) { return <SubmitButton {...props}/>; }

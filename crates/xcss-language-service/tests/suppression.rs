@@ -142,7 +142,7 @@ fn suppression_does_not_cross_files_or_apply_to_typescript() {
         .set_typescript_file(
             app.clone(),
             1,
-            "import { styles } from './a.xcss';\n// @xcss-ignore xc-001\nstyles.missing;".into(),
+            "import styles from './a.xcss';\n// @xcss-ignore xc-001\nstyles.missing;".into(),
         )
         .unwrap();
     service.set_typescript_project(Some("tsconfig.json".into()));

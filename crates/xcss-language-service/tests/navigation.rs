@@ -26,12 +26,12 @@ fn labels(snapshot: &ServiceSnapshot, file: &str, pos: Position) -> Vec<String> 
 fn named_exports_and_members_have_distinct_targets_and_tokens() {
     let mut service = LanguageService::new();
     let css = "@import recipes from './recipes';\n@vars { --button-width: length; }\n@vars {  --gap: length;  }\n@variants Button: .hello;\n@variants Other: .hello;\n.hello { @:recipes.paint; }\n.hello {}";
-    let ts = r#"import { styles as s, cssVars as vars, type Variants as V } from './a.xcss';
-import { cssVars as other } from './b.xcss';
-/* 😀 */ s.hello; vars.buttonWidth; vars["gap"]; other.buttonWidth;
+    let ts = r#"import s, { type Variants as V } from './a.xcss';
+import './b.xcss';
+/* 😀 */ s.hello; <div xVars={{ buttonWidth: '1px', "gap": '2px' }} />;
 type T = V<"Button">;
 function shadow() { const s = { hello: '' }; s.hello; }
-vars.unknown;"#;
+<div xVars={{ unknown: '1px' }} />;"#;
     service.set_file(id("a.xcss"), 1, css.into()).unwrap();
     service
         .set_file(id("b.xcss"), 1, "@vars { --button-width: length; }".into())
@@ -46,18 +46,22 @@ vars.unknown;"#;
     service.set_resolution(id("a.xcss"), "./recipes".into(), Some(id("recipes.xcss")));
     service.set_typescript_project(Some("tsconfig.json".into()));
     service
-        .set_typescript_file(id("tsconfig.json"), 1, r#"{"files":["app.ts"]}"#.into())
+        .set_typescript_file(
+            id("tsconfig.json"),
+            1,
+            r#"{"compilerOptions":{"jsx":"preserve"},"files":["app.tsx"]}"#.into(),
+        )
         .unwrap();
     service
-        .set_typescript_file(id("app.ts"), 1, ts.into())
+        .set_typescript_file(id("app.tsx"), 1, ts.into())
         .unwrap();
     let snapshot = service.snapshot();
     let details = |marker, skip| {
         snapshot
-            .definition_details(&id("app.ts"), at(ts, marker, skip))
+            .definition_details(&id("app.tsx"), at(ts, marker, skip))
             .unwrap()
     };
-    assert_eq!(details("styles as", 0).targets[0].file, id("a.xcss"));
+    assert_eq!(details("s,", 0).targets[0].file, id("a.xcss"));
     assert_eq!(
         details("s.hello", 0).targets[0].range.start,
         at(css, "@import", 0)
@@ -71,19 +75,13 @@ vars.unknown;"#;
             .iter()
             .any(|target| target.file == id("recipes.xcss"))
     );
-    assert_eq!(details("cssVars as", 0).targets.len(), 2);
-    assert_eq!(details("vars.buttonWidth", 0).targets.len(), 2);
     assert_eq!(
-        details("vars.buttonWidth", 5).targets[0].range.start,
+        details("buttonWidth:", 0).targets[0].range.start,
         at(css, "--button-width", 0)
     );
     assert_eq!(
-        details("vars[\"gap\"]", 6).targets[0].range.start,
+        details("\"gap\"", 1).targets[0].range.start,
         at(css, "--gap", 0)
-    );
-    assert_eq!(
-        details("other.buttonWidth", 6).targets[0].file,
-        id("b.xcss")
     );
     assert_eq!(details("V<", 0).targets.len(), 2);
     assert_eq!(
@@ -92,17 +90,17 @@ vars.unknown;"#;
     );
     assert!(
         snapshot
-            .definition(&id("app.ts"), at(ts, "vars.unknown", 5))
+            .definition(&id("app.tsx"), at(ts, "unknown:", 0))
             .is_empty()
     );
-    let tokens = snapshot.semantic_tokens(&id("app.ts"));
+    let tokens = snapshot.semantic_tokens(&id("app.tsx"));
     let legend = xcss_language_service::TOKEN_TYPES;
     assert_eq!(
         tokens
             .iter()
             .filter(|token| legend[token.token_type] == "xcssImport")
             .count(),
-        8
+        3
     );
     let members: Vec<_> = tokens
         .iter()
@@ -115,7 +113,7 @@ vars.unknown;"#;
             .iter()
             .filter(|token| legend[token.token_type] == "xcssProvidedVariable")
             .count(),
-        3
+        2
     );
     service
         .set_file(id("a.xcss"), 2, css.replace("--gap", "--space"))
@@ -123,7 +121,7 @@ vars.unknown;"#;
     assert!(
         service
             .snapshot()
-            .definition(&id("app.ts"), at(ts, "vars[\"gap\"]", 6))
+            .definition(&id("app.tsx"), at(ts, "\"gap\"", 1))
             .is_empty()
     );
 }
@@ -143,8 +141,8 @@ fn stylesheet_classes_groups_and_members_have_separate_usages() {
     service.set_typescript_project(Some("tsconfig.json".into()));
     service.set_typescript_file(id("tsconfig.json"), 1,
         r#"{"compilerOptions":{"strict":true,"jsx":"preserve"},"files":["index.tsx","closed.ts"]}"#.into()).unwrap();
-    let ts = r#"import { styles, type Variants as V } from './a.xcss';
-import { styles as other, type Variants as W } from './b.xcss';
+    let ts = r#"import styles, { type Variants as V } from './a.xcss';
+import other, { type Variants as W } from './b.xcss';
 /* 😀 */ styles.primary; styles["hyphen-name"]; other.primary;
 const button: V<"Button"> = "primary";
 const otherGroup: V<"Other"> = "primary";

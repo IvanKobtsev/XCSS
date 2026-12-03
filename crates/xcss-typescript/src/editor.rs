@@ -10,8 +10,7 @@ use xcss_source::{FileId, Location, TextRange};
 use crate::{
     Project,
     diagnostics::{
-        contextual_groups, dictionary_module, node_range, project_file, styles_module, stylesheet,
-        variants_module,
+        contextual_groups, node_range, project_file, styles_module, stylesheet, variants_module,
     },
     with_program,
 };
@@ -71,6 +70,8 @@ enum Scope {
 #[derive(Clone, Copy)]
 enum Insertion {
     Identifier,
+    ObjectKey,
+    EmptyObjectKey,
     Quoted,
     String(char, bool),
 }
@@ -78,6 +79,13 @@ enum Insertion {
 impl Insertion {
     fn text(self, name: &str) -> Option<String> {
         match self {
+            Self::ObjectKey | Self::EmptyObjectKey => Some(
+                if tsrs_scanner::is_identifier_text(name, LanguageVariant::Standard) {
+                    name.to_owned()
+                } else {
+                    serde_json::to_string(name).ok()?
+                },
+            ),
             Self::Identifier => tsrs_scanner::is_identifier_text(name, LanguageVariant::Standard)
                 .then(|| name.to_owned()),
             Self::Quoted => serde_json::to_string(name).ok(),
@@ -224,7 +232,11 @@ impl EditorIndex {
             .map(|(label, (kind, new_text))| Completion {
                 label,
                 kind,
-                range: site.range,
+                range: if matches!(site.insertion, Insertion::EmptyObjectKey) {
+                    TextRange::new(offset, offset)
+                } else {
+                    site.range
+                },
                 new_text,
             })
             .collect()
@@ -252,7 +264,9 @@ fn collect(program: &Program, project: &Project, snapshot: &AnalysisSnapshot) ->
             continue;
         }
         let mut checker = program.get_type_checker_for_file_exclusive(&context, file);
+        let (owner, _) = crate::connection::resolve(&mut checker, snapshot, file, &id);
         let mut collector = Collector {
+            owner,
             snapshot,
             id: &id,
             file,
@@ -265,6 +279,7 @@ fn collect(program: &Program, project: &Project, snapshot: &AnalysisSnapshot) ->
 }
 
 struct Collector<'a> {
+    owner: Option<FileId>,
     snapshot: &'a AnalysisSnapshot,
     id: &'a FileId,
     file: P<SourceFile>,
@@ -276,6 +291,18 @@ impl Collector<'_> {
     fn visit(&mut self, node: P<Node>) {
         match node.kind() {
             Kind::ImportSpecifier => self.import(node),
+            Kind::ImportClause => {
+                if let Some(name) = node.as_import_clause().name() {
+                    if let Some(module) = styles_module(self.checker, self.snapshot, name) {
+                        self.navigation(
+                            node_range(self.file, name),
+                            NavigationTarget::Module(module),
+                            Some("xcssImport"),
+                        );
+                    }
+                }
+            }
+            Kind::ObjectLiteralExpression => self.variables(node),
             Kind::PropertyAccessExpression => {
                 let access = node.as_property_access_expression();
                 self.access(access.expression(), access.name(), false);
@@ -361,7 +388,6 @@ impl Collector<'_> {
         for node in nodes {
             let target = match export {
                 "styles" => NavigationTarget::Module(module.clone()),
-                "cssVars" => NavigationTarget::Vars(module.clone()),
                 "Variants" => NavigationTarget::Variants(module.clone()),
                 _ => return,
             };
@@ -392,45 +418,144 @@ impl Collector<'_> {
                     self.site(range, Scope::Classes(module), Insertion::Quoted, None);
                 }
             }
-        } else if let Some(module) =
-            dictionary_module(self.checker, self.snapshot, receiver, "cssVars")
+        }
+    }
+
+    fn variables(&mut self, node: P<Node>) {
+        let Some(module) = self.owner.clone() else {
+            return;
+        };
+        let mut parent = node.parent();
+        let mut in_vars = false;
+        while let Some(p) = parent {
+            match p.kind() {
+                Kind::JsxAttribute => {
+                    in_vars = p.as_jsx_attribute().name().text() == "xVars";
+                    break;
+                }
+                Kind::PropertyAssignment if p.as_property_assignment().name().text() == "xVars" => {
+                    // A map inside a JSX props spread.
+                    let mut ancestor = p.parent();
+                    while let Some(a) = ancestor {
+                        if a.kind() == Kind::JsxSpreadAttribute {
+                            in_vars = true;
+                            break;
+                        }
+                        if matches!(a.kind(), Kind::SourceFile | Kind::VariableDeclaration) {
+                            break;
+                        }
+                        ancestor = a.parent();
+                    }
+                    break;
+                }
+                Kind::PropertyAssignment
+                | Kind::ShorthandPropertyAssignment
+                | Kind::VariableDeclaration
+                | Kind::SourceFile => break,
+                _ => parent = p.parent(),
+            }
+        }
+        if !in_vars {
+            return;
+        }
+        // Component attributes belong to the component's own props contract.
+        let mut ancestor = node.parent();
+        while let Some(a) = ancestor {
+            if matches!(
+                a.kind(),
+                Kind::JsxOpeningElement | Kind::JsxSelfClosingElement
+            ) {
+                let tag = if a.kind() == Kind::JsxOpeningElement {
+                    a.as_jsx_opening_element().tag_name()
+                } else {
+                    a.as_jsx_self_closing_element().tag_name()
+                };
+                if tag.kind() != Kind::Identifier
+                    || !tag.text().starts_with(|c: char| c.is_ascii_lowercase())
+                {
+                    return;
+                }
+                break;
+            }
+            ancestor = a.parent();
+        }
+        let range = node_range(self.file, node);
+        let properties = node.as_object_literal_expression().properties().nodes();
+        let mut previous = range.start + 1;
+        for property in properties
+            .iter()
+            .copied()
+            .map(Some)
+            .chain(std::iter::once(None))
         {
-            self.navigation(receiver_range, NavigationTarget::Vars(module.clone()), None);
-            if !bracket {
+            let end = property.map_or(range.end.saturating_sub(1), |p| {
+                node_range(self.file, p).start
+            });
+            let gap = self.file.text().get(previous..end).unwrap_or("");
+            let start = if previous == range.start + 1 {
+                Some(previous)
+            } else {
+                gap.rfind(',').map(|i| previous + i + 1)
+            };
+            if let Some(start) = start {
                 self.site(
-                    node_range(self.file, key),
+                    TextRange::new(start, end.max(start)),
                     Scope::Variables(module.clone()),
-                    Insertion::Identifier,
+                    Insertion::EmptyObjectKey,
                     None,
                 );
-            } else if ast::is_string_literal_like(key) {
-                self.string(key, Scope::Variables(module.clone()), false);
-            } else {
-                let range = node_range(self.file, key);
-                if range.start == range.end {
-                    self.site(
-                        range,
-                        Scope::Variables(module.clone()),
-                        Insertion::Quoted,
-                        None,
-                    );
-                }
             }
-            if (!bracket || ast::is_string_literal_like(key))
-                && self
-                    .snapshot
-                    .module_interface(&module)
-                    .is_some_and(|interface| interface.variables.contains_key(key.text()))
+            let Some(property) = property else {
+                break;
+            };
+            previous = node_range(self.file, property).end;
+            let name = match property.kind() {
+                Kind::PropertyAssignment => property.as_property_assignment().name(),
+                Kind::ShorthandPropertyAssignment => {
+                    property.as_shorthand_property_assignment().name()
+                }
+                _ => continue,
+            };
+            let computed = name.kind() == Kind::ComputedPropertyName;
+            let name = if name.kind() == Kind::ComputedPropertyName {
+                name.as_computed_property_name().expression()
+            } else {
+                name
+            };
+            if computed
+                && name.kind() == Kind::Identifier
+                && node_range(self.file, name).start != node_range(self.file, name).end
             {
-                let range = if bracket {
-                    self.string_range(key, false).map(|(range, _)| range)
+                continue;
+            }
+            if ast::is_string_literal_like(name) {
+                self.string(name, Scope::Variables(module.clone()), false);
+            } else if name.kind() == Kind::Identifier {
+                self.site(
+                    node_range(self.file, name),
+                    Scope::Variables(module.clone()),
+                    if computed {
+                        Insertion::Quoted
+                    } else {
+                        Insertion::ObjectKey
+                    },
+                    None,
+                );
+            }
+            if self
+                .snapshot
+                .module_interface(&module)
+                .is_some_and(|m| m.variables.contains_key(name.text()))
+            {
+                let range = if ast::is_string_literal_like(name) {
+                    self.string_range(name, false).map(|(r, _)| r)
                 } else {
-                    Some(node_range(self.file, key))
+                    Some(node_range(self.file, name))
                 };
                 if let Some(range) = range {
                     self.navigation(
                         range,
-                        NavigationTarget::Variable(module, key.text().into()),
+                        NavigationTarget::Variable(module.clone(), name.text().into()),
                         Some("xcssProvidedVariable"),
                     );
                 }

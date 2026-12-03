@@ -598,7 +598,7 @@ fn classes_count_only_typescript_and_variant_memberships() {
         .set_typescript_file(
             FileId("app.ts".into()),
             1,
-            "import { styles } from './a.xcss'; styles.used;".into(),
+            "import styles from './a.xcss'; styles.used;".into(),
         )
         .unwrap();
     service.set_typescript_project(Some("tsconfig.json".into()));

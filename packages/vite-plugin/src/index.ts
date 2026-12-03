@@ -4,6 +4,7 @@ import { Compiler, inspect } from '@cross-css/native'
 import type { NativeArtifact, NativeClassUsagePlan, NativeCompilation } from '@cross-css/native'
 import { normalizePath, type Plugin, type ModuleNode, type ViteDevServer } from 'vite'
 import { createCssId, createVirtualId, cssAssetUrls, isCrossCssId, parseVirtualId } from './internal.js'
+import { defaultXcssImports, hasIntrinsicXVars } from './connection.js'
 import { classProject } from './class-project.js'
 import { transformSolid } from './solid-transform.js'
 import { transformReact } from './react-transform.js'
@@ -156,11 +157,28 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       for (const warning of classPlan?.diagnostics.filter(item => item.severity === 'warning' && item.moduleId === file) ?? []) {
         this.warn({ message: warning.message, id, loc: { file: id, line: warning.line, column: warning.column - 1 } })
       }
-      const diagnostic = classPlan?.diagnostics.find(item => ['XC-001', 'XC-002', 'XC-003', 'XC-009'].includes(item.code) && item.moduleId === file)
+      const diagnostic = classPlan?.diagnostics.find(item => ['XC-001', 'XC-002', 'XC-003', 'XC-007', 'XC-008', 'XC-009', 'XC-011', 'XC-012'].includes(item.code) && item.moduleId === file)
       if (diagnostic) this.error({ message: diagnostic.message, id, loc: { file: id, line: diagnostic.line, column: diagnostic.column - 1 } })
+      let owner = classPlan?.connections[file]
+      if (!owner) {
+        const owners = new Set<string>()
+        for (const specifier of defaultXcssImports(code, id)) {
+          const resolved = await this.resolve(specifier, id, { skipSelf: true })
+          if (resolved && !resolved.external) owners.add(idFor((parseVirtualId(resolved.id)?.sourcePath ?? resolved.id).split('?')[0]))
+        }
+        if (owners.size > 1) this.error('A source file can connect to only one default-imported XCSS module.')
+        owner = owners.values().next().value
+      }
+      if (!owner && hasIntrinsicXVars(code, id)) this.error('xVars requires a default-imported XCSS module.')
+      let variableNames: Record<string, string> | null = null
+      if (owner) {
+        const artifact = resultFor(compiler.compile(owner), error => this.error(error)).get(owner)
+        if (!artifact) this.error('Missing connected XCSS module ' + owner)
+        variableNames = artifact.cssVars
+      }
       const sites = classPlan?.sites.filter(site => site.moduleId === file) ?? []
       if (!sites.length) {
-        const transformed = /\.[jt]sx$/i.test(id) ? (framework === 'solid' ? transformSolid(code, id) : transformReact(code, id)) : undefined
+        const transformed = /\.[jt]sx$/i.test(id) ? (framework === 'solid' ? transformSolid(code, id, variableNames) : transformReact(code, id, variableNames)) : undefined
         const prelude = globalImport()
         return prelude ? { code: prelude + (transformed?.code ?? code), map: null } : transformed
       }
@@ -199,7 +217,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
         return result
       }
       let output = render(0, code.length)
-      if (/\.[jt]sx$/i.test(id)) output = (framework === 'solid' ? transformSolid(output, id) : transformReact(output, id))?.code ?? output
+      if (/\.[jt]sx$/i.test(id)) output = (framework === 'solid' ? transformSolid(output, id, variableNames) : transformReact(output, id, variableNames))?.code ?? output
       const helperImport = 'import { resolveVariants as ' + variants + ', resolveVariantProps as ' + variantProps + ' } from "@cross-css/vite";'
       return { code: globalImport() + output + '\n' + helperImport + '\n' + [...imports].map(path => 'import ' + JSON.stringify(path) + ';').join('\n'), map: null }
     },
@@ -312,7 +330,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       else imports.push(globalImport())
       const dictionary = (values: Record<string, string>) => 'JSON.parse(' + JSON.stringify(JSON.stringify(values)) + ')'
       return {
-        code: [...imports, 'export const styles = ' + dictionary(artifact.classes) + ';', 'export const cssVars = ' + dictionary(artifact.cssVars) + ';'].join('\n'),
+        code: [...imports, 'export default ' + dictionary(artifact.classes) + ';'].join('\n'),
         map: null,
         moduleSideEffects: true,
       }

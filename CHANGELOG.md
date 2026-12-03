@@ -2,11 +2,13 @@
 
 ## Unreleased
 
+- Breaking: make module styles the default export and remove `cssVars`. A TS/TSX file connects to one default-imported XCSS module; additional named, type-only, and side-effect imports remain allowed. Use `xVars={{ boxHeight: px(20) }}` with aliases from the connected module. XC-011 reports multiple connections and XC-012 reports `xVars` without a connection. React/Solid mapping and editor completion/navigation use that module.
+
 - Breaking: merge `XClass` into `ClassName` and remove the `XClass` export. `ClassName` now accepts all clsx inputs, including nested arrays, and preserves component cascade tracking. Replace `XClass` imports with `ClassName`; individual `styles.*` exports remain branded strings, but a general `ClassName` value is no longer necessarily a string.
 
-- Breaking: remove `@provided`; `cssVars` now exports every non-global variable used or declared in the module. `@vars` names remain suffixed and other names stay unchanged.
+- Breaking: remove `@provided`; `xVars` aliases cover every non-global variable used or declared in the connected module. `@vars` names remain suffixed and other names stay unchanged.
 - Automatically include `*.global.xcss` files before module CSS, preserving global class and keyframe names. Root custom properties in these files establish project-wide variables.
-- Infer undeclared variable contracts from CSS use sites, support module-wide `(--name as type)` annotations, and add suppressible variable warnings XC-506 through XC-510. Recognize `xVars` injections from any importing TSX file.
+- Infer undeclared variable contracts from CSS use sites, support module-wide `(--name as type)` annotations, and add suppressible variable warnings XC-506 through XC-510. Recognize `xVars` injections from any TSX file default-importing the module.
 
 - Add suppressible XC-505 warnings for unknown CSS and XCSS at-rule names in checker output. Language-service API v9 adds `warnings` to combine class and at-rule warnings; `classWarnings` remains class-only. Compilation is unchanged.
 

@@ -3,7 +3,7 @@ import ts from 'typescript'
 // Lower only affected host elements. Let TypeScript handle JSX text, entities,
 // boolean attributes and spread ordering, but keep every user expression intact
 // (including await/yield and TypeScript syntax) for the application's compiler.
-export function transformReact(code: string, id: string) {
+export function transformReact(code: string, id: string, variableNames?: import('./xvars.js').VariableNames | null) {
   const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
   let helper = '__xcssReactElement'
   while (code.includes(helper)) helper += '_'
@@ -95,5 +95,8 @@ export function transformReact(code: string, id: string) {
     if (!ts.isExpressionStatement(statement) || !ts.isStringLiteral(statement.expression)) break
     importOffset = statement.end
   }
-  return { code: output.slice(0, importOffset) + `\nimport { jsx as ${helper}, createElement as ${helper}Fallback } from '@cross-css/vite/react';\n` + output.slice(importOffset), map: null }
+  const prelude = variableNames === undefined
+    ? `\nimport { jsx as ${helper}, createElement as ${helper}Fallback } from '@cross-css/vite/react';\n`
+    : `\nimport { createXcssRuntime as ${helper}Runtime } from '@cross-css/vite/react';\nconst { jsx: ${helper}, createElement: ${helper}Fallback } = ${helper}Runtime(JSON.parse(${JSON.stringify(JSON.stringify(variableNames))}));\n`
+  return { code: output.slice(0, importOffset) + prelude + output.slice(importOffset), map: null }
 }

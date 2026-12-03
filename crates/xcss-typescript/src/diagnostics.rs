@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use xcss_source::{DiagnosticPart as Part, diagnostic_message as message};
 
 use tsrs_ast::{self as ast, Kind, Node, SourceFile, SymbolFlags};
-use tsrs_checker::{Checker, ContextFlags, LiteralValue, TypeFlags};
+use tsrs_checker::{Checker, ContextFlags};
 use tsrs_compiler::{Context, Program};
 use tsrs_core::P;
 use tsrs_scanner::get_token_pos_of_node;
@@ -99,9 +99,6 @@ pub(crate) fn contract_errors(
                 if !issue.matches(range) && !issue.matches(node_range(file, node)) {
                     return None;
                 }
-                if let Some(error) = variable_member_error(checker, snapshot, file, id, node) {
-                    return Some(error);
-                }
                 if node.kind() == Kind::ElementAccessExpression && !ast::is_string_literal_like(key)
                 {
                     return None;
@@ -165,48 +162,6 @@ fn member_access(node: P<Node>) -> Option<(P<Node>, P<Node>)> {
         }
         _ => None,
     }
-}
-
-pub(crate) fn variable_member_error(
-    checker: &mut Checker,
-    snapshot: &AnalysisSnapshot,
-    file: P<SourceFile>,
-    id: &FileId,
-    node: P<Node>,
-) -> Option<Diagnostic> {
-    let (receiver, key) = member_access(node)?;
-    let name = if node.kind() == Kind::PropertyAccessExpression || ast::is_string_literal_like(key)
-    {
-        key.text()
-    } else {
-        let ty = checker.get_type_at_location(key);
-        if !ty.flags().intersects(TypeFlags::StringLiteral) {
-            return None;
-        }
-        let LiteralValue::String(name) = ty.as_literal_type().value()? else {
-            return None;
-        };
-        name
-    };
-    let module = dictionary_module(checker, snapshot, receiver, "cssVars")?;
-    (!snapshot
-        .module_interface(&module)?
-        .variables
-        .contains_key(name))
-    .then(|| {
-        Diagnostic::error(
-            "XC-006",
-            id,
-            node_range(file, key),
-            message![
-                "Variable ",
-                Part::single_quote(name),
-                " can't be found in ",
-                Part::single_quote(&module.0),
-                "."
-            ],
-        )
-    })
 }
 
 pub(crate) fn variant_errors(

@@ -269,10 +269,14 @@ fn typescript_service(ts: &str) -> LanguageService {
         .unwrap();
     service.set_typescript_project(Some("tsconfig.json".into()));
     service
-        .set_typescript_file(id("tsconfig.json"), 1, r#"{"files":["app.ts"]}"#.into())
+        .set_typescript_file(
+            id("tsconfig.json"),
+            1,
+            r#"{"compilerOptions":{"jsx":"preserve"},"files":["app.tsx"]}"#.into(),
+        )
         .unwrap();
     service
-        .set_typescript_file(id("app.ts"), 1, ts.into())
+        .set_typescript_file(id("app.tsx"), 1, ts.into())
         .unwrap();
     service
 }
@@ -280,18 +284,18 @@ fn typescript_service(ts: &str) -> LanguageService {
 #[test]
 fn typescript_variables_use_export_keys_and_contextual_insertion() {
     for (access, replacement) in [
-        ("vars.|", "borderColor"),
-        ("vars.ga|rbage", "borderColor"),
-        ("vars['ga|rbage']", "borderColor"),
-        ("vars[\"|\"]", "borderColor"),
-        ("vars[|]", "\"borderColor\""),
-        ("vars[`|`]", "borderColor"),
+        ("|", "borderColor"),
+        ("ga|rbage: 1", "borderColor"),
+        ("'ga|rbage': 1", "borderColor"),
+        ("\"|\": 1", "borderColor"),
+        ("[|]: 1", "\"borderColor\""),
+        ("[`|`]: 1", "borderColor"),
     ] {
         let (source, cursor) = marked(&format!(
-            "import {{ cssVars as vars }} from './a.xcss'; /* 😀 */ {access}"
+            "import styles from './a.xcss'; /* 😀 */ <div xVars={{{{ {access} }}}} />"
         ));
         let mut service = typescript_service(&source);
-        let items = service.snapshot().completion(&id("app.ts"), cursor);
+        let items = service.snapshot().completion(&id("app.tsx"), cursor);
         let names: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
         for name in ["borderColor", "external", "gap"] {
             assert!(names.contains(&name), "{access}: {names:?}");
@@ -314,44 +318,58 @@ fn typescript_variables_use_export_keys_and_contextual_insertion() {
                 ""
             }
         );
-        if access.starts_with("vars.") {
-            assert!(!names.contains(&"123"));
-            assert!(!names.contains(&"quote'key"));
-        } else {
-            assert!(names.contains(&"123"));
-            let quoted = items.iter().find(|item| item.label == "quote'key").unwrap();
-            assert_eq!(
-                quoted.new_text,
-                if access == "vars['ga|rbage']" {
-                    "quote\\'key"
-                } else if access == "vars[|]" {
-                    "\"quote'key\""
-                } else {
-                    "quote'key"
-                }
-            );
-        }
+        assert!(names.contains(&"123"));
+        let quoted = items.iter().find(|item| item.label == "quote'key").unwrap();
+        assert_eq!(
+            quoted.new_text,
+            if access == "'ga|rbage': 1" {
+                "quote\\'key"
+            } else if access == "[|]: 1" || access == "|" || access.starts_with("ga|") {
+                "\"quote'key\""
+            } else {
+                "quote'key"
+            }
+        );
     }
 }
 
 #[test]
 fn typescript_candidates_follow_revisions_and_resolved_receivers() {
-    let (source, position) = marked("import { cssVars as vars } from './a.xcss'; vars.|");
+    let (source, position) = marked("import styles from './a.xcss'; <div xVars={{ | }} />");
     let mut service = typescript_service(&source);
     let old = service.snapshot();
     service
         .set_file(id("a.xcss"), 2, ".a { --new: red; }".into())
         .unwrap();
-    assert_eq!(labels(&service.snapshot(), "app.ts", position), ["new"]);
-    assert!(labels(&old, "app.ts", position).contains(&"gap".into()));
+    assert_eq!(labels(&service.snapshot(), "app.tsx", position), ["new"]);
+    assert!(labels(&old, "app.tsx", position).contains(&"gap".into()));
     for access in ["vars[dynamic|]", "plain.|", "missing.|"] {
         let (source, position) = marked(&format!(
-            "import {{ cssVars as vars }} from './a.xcss'; const plain = {{}}; {access}"
+            "import vars from './a.xcss'; const plain = {{}}; {access}"
         ));
         let mut service = typescript_service(&source);
         assert!(
-            labels(&service.snapshot(), "app.ts", position).is_empty(),
+            labels(&service.snapshot(), "app.tsx", position).is_empty(),
             "{access}"
+        );
+    }
+}
+
+#[test]
+fn xvars_completion_is_limited_to_connected_intrinsic_key_positions() {
+    for input in [
+        "import styles from './a.xcss'; <div xVars={{ gap: missing| }} />",
+        "import styles from './a.xcss'; <div xVars={{ [dynamic|]: 1 }} />",
+        "import styles from './a.xcss'; <Custom xVars={{ | }} />",
+        "<div xVars={{ | }} />",
+        "import styles from './a.xcss'; import other from './b.xcss'; <div xVars={{ | }} />",
+    ] {
+        let (source, position) = marked(input);
+        let mut service = typescript_service(&source);
+        service.set_file(id("b.xcss"), 1, ".b {}".into()).unwrap();
+        assert!(
+            labels(&service.snapshot(), "app.tsx", position).is_empty(),
+            "{input}"
         );
     }
 }

@@ -299,7 +299,7 @@ fn checks_typescript_without_emitting_and_reports_original_locations() {
         "@variants V: .one; .one { color: red; }",
     )
     .unwrap();
-    let imports = "import { styles, type Variants } from './a.xcss'; import 'app/helpers'; const n: number = 'ordinary type error';\n";
+    let imports = "import styles, { type Variants } from './a.xcss'; import 'app/helpers'; const n: number = 'ordinary type error';\n";
     fs::write(
         root.join("index.ts"),
         format!("{imports}type Missing = Variants<'Missing'>; const v: Variants<'V'> = 'wrong'; styles.missing;"),
@@ -514,7 +514,17 @@ fn component_layers_and_cycle_errors_preserve_previous_outputs() {
     fs::write(root.join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"jsx":"preserve","module":"esnext","moduleResolution":"bundler"},"files":["app.tsx"]}"#).unwrap();
     fs::write(root.join("a.xcss"), ".root { color: red; }").unwrap();
     fs::write(root.join("b.xcss"), ".root { color: blue; }").unwrap();
-    let prelude = "import { styles as a } from './a.xcss'; import { styles as b } from './b.xcss'; type ClassName = string & { readonly __xcssClassName__: true }; declare global { namespace JSX { interface IntrinsicElements { div: any } } }";
+    fs::write(
+        root.join("a-styles.ts"),
+        "import styles from './a.xcss'; export const a = styles;",
+    )
+    .unwrap();
+    fs::write(
+        root.join("b-styles.ts"),
+        "import styles from './b.xcss'; export const b = styles;",
+    )
+    .unwrap();
+    let prelude = "import { a } from './a-styles'; import { b } from './b-styles'; type ClassName = string & { readonly __xcssClassName__: true }; declare global { namespace JSX { interface IntrinsicElements { div: any } } }";
     fs::write(root.join("app.tsx"), format!("{prelude} function A(props: {{className?: ClassName}}) {{ return <div xClass={{a.root}}/>; }} function B(props: {{className?: ClassName}}) {{ return <A className={{b.root}}/>; }}")).unwrap();
     let output = run(&root, "b.xcss", "out.css");
     assert!(

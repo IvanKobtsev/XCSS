@@ -8,7 +8,7 @@ test('compiler exports raw contracts and respects importing-file injection evide
   assert.deepEqual(compiler.compile('box.xcss').diagnostics.map(d => d.code), ['XC-506'])
   const plan = compiler.planClassUsage('tsconfig.json', [
     { path: 'tsconfig.json', text: '{"compilerOptions":{"jsx":"preserve","moduleResolution":"bundler","module":"esnext"},"files":["app.tsx"]}' },
-    { path: 'app.tsx', text: 'import { cssVars } from "./box.xcss"; declare global { namespace JSX { interface IntrinsicElements { div: any } } } <div xVars={{ [cssVars.width]: "10px" }} />' },
+    { path: 'app.tsx', text: 'import styles from "./box.xcss"; declare global { namespace JSX { interface IntrinsicElements { div: any } } } <div xVars={{ width: "10px" }} />' },
   ])
   assert.deepEqual(plan.diagnostics, [])
   assert.deepEqual(compiler.compile('box.xcss').diagnostics, [])

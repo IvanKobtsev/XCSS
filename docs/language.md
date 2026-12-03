@@ -169,10 +169,20 @@ mapping, or `"@/*": ["./src/*"]` for a source-directory mapping.
 
 ## Custom properties and JavaScript injection
 
-Every non-global custom property used or declared in a module appears in its
-`cssVars` export. Keys remove the leading dashes and camel-case hyphenated names.
+Each TS/TSX file may default-import only one XCSS module; that module owns its
+classes and `xVars` aliases. Additional named, type-only, and side-effect imports
+are allowed. `xVars` accepts known aliases such as `boxHeight`, including through
+JSX spreads. It requires a default import and rejects raw `--...` keys; use
+`style` for raw custom properties. `Variants` remains a named type export.
+
+Migration: replace `import { styles, cssVars }` with `import styles`, and
+`xVars={{ [cssVars.boxHeight]: px(20) }}` with `xVars={{ boxHeight: px(20) }}`.
+
+
+Every non-global custom property used or declared in a module is available through
+`xVars` on intrinsic elements in files default-importing that module. Keys remove the leading dashes and camel-case hyphenated names.
 Different names producing the same key are an error. Repeated declarations of
-the same property share one export.
+the same property share one alias.
 
 `@vars` declarations retain their unique suffix and registration behavior.
 Ordinary CSS declarations and undeclared references keep their original names:
@@ -188,8 +198,8 @@ Ordinary CSS declarations and undeclared references keep their original names:
 }
 ```
 
-Here `cssVars.offset` contains the suffixed name; `borderColor`, `boxWidth`,
-and `duration` contain `--border-color`, `--box-width`, and `--duration`.
+The `offset` alias maps to the suffixed name; `borderColor`, `boxWidth`,
+and `duration` map to `--border-color`, `--box-width`, and `--duration`.
 
 An undeclared variable receives its type from its CSS use sites: `boxWidth`
 accepts `length | percentage`. All uses must agree. Ordinary declarations infer
@@ -200,11 +210,11 @@ throughout the module and disappears from emitted CSS. It does not declare a
 CSS value or generate an `@property` registration.
 
 ```tsx
-import { styles, cssVars } from './Box.xcss'
+import styles from './Box.xcss'
 import { px, ms } from '@cross-css/vite/units'
 
 <div className={styles.box}
-  xVars={{ [cssVars.boxWidth]: px(200), [cssVars.duration]: ms(150) }} />
+  xVars={{ boxWidth: px(200), duration: ms(150) }} />
 ```
 
 XCSS warns when a reference has no module declaration, global declaration, or
@@ -242,7 +252,7 @@ still receive unique suffixes.
 ```
 
 Ordinary custom properties declared on `:root` in global files are available
-throughout the project and excluded from other modules' `cssVars` dictionaries.
+throughout the project and excluded from other modules' `xVars` aliases.
 A module's own declaration takes precedence in its contract. Declarations on
 `:root .child` belong to the child and do not establish global variables.
 

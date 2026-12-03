@@ -1,1 +1,1 @@
-.box { width: 24px; }
+.box { width: --width; }

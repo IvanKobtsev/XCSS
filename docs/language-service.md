@@ -177,12 +177,13 @@ not compile CSS, evaluate initializers, or add TypeScript hover targets.
 
 ## TypeScript editor integration (API v6)
 
-The editor resolves named XCSS imports through the TypeScript project.
+The editor resolves default and named type XCSS imports through the TypeScript project.
 `definitionDetails(uri, position)` returns the original UTF-16 `origin`
 range and all `targets`. `definition` continues to return just the targets.
 Class accesses return every source selector that contributes to the export.
-`cssVars` accesses resolve to their declarations or first reference, and the named
-exports themselves navigate to the module or its corresponding directives.
+`xVars` keys resolve to their declarations or first reference in the connected
+module. Default imports navigate to the module, and `Variants` imports navigate
+to variant directives.
 
 `document(uri)` also returns TypeScript tokens for XCSS imports, class members,
 and variable members. Their kinds are `xcssImport`,
@@ -250,10 +251,10 @@ surrounding punctuation and fallbacks. Empty general value positions, declaratio
 names, selectors, comments, strings, raw content, URLs, and type annotations do
 not offer variables. A fallback expression requires its own `--` trigger.
 
-Configured TypeScript projects also complete resolved `cssVars` dictionary
-accesses, including import aliases. Here labels and insertions use exported keys
-such as `borderColor`, with the same dot/bracket quoting rules as class completion.
-Project-wide globals remain excluded from these module exports. Variable
+Configured TypeScript projects also complete `xVars` object keys using the
+file’s single default-imported module. Labels use aliases such as `borderColor`,
+with quotes inserted for keys that are not identifiers. Project-wide globals
+remain excluded. Variable
 navigation and tokens retain their existing behavior.
 
 Hosts must request completion at these contexts and handle the new `variable`
