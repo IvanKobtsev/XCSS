@@ -46,7 +46,7 @@ pub(crate) fn semantic_issues(program: &'static Program, project: &Project) -> I
             end: end as usize,
             code,
         };
-        if !matches!(code, 2339 | 2344 | 2551 | 7053) && !issue.is_value_error() {
+        if !matches!(code, 2339 | 2344 | 2540 | 2551 | 7053) && !issue.is_value_error() {
             continue;
         }
         if let Some(id) = project_file(project, file) {
@@ -93,7 +93,7 @@ pub(crate) fn contract_errors(
         program,
         issues,
         |checker, file, id, node, issue| match issue.code {
-            2339 | 2551 | 7053 => {
+            2339 | 2540 | 2551 | 7053 => {
                 let (receiver, key) = member_access(node)?;
                 let range = node_range(file, key);
                 if !issue.matches(range) && !issue.matches(node_range(file, node)) {
@@ -104,6 +104,35 @@ pub(crate) fn contract_errors(
                     return None;
                 }
                 let name = key.text();
+                if let Some(module) = dictionary_module(checker, snapshot, receiver, "xConstants") {
+                    if issue.code == 2540 {
+                        return Some(Diagnostic::error(
+                            "XC-020",
+                            id,
+                            range,
+                            "xConstants properties are readonly.",
+                        ));
+                    }
+                    if snapshot
+                        .module_interface(&module)?
+                        .constants
+                        .contains_key(name)
+                    {
+                        return None;
+                    }
+                    return Some(Diagnostic::error(
+                        "XC-019",
+                        id,
+                        range,
+                        format!(
+                            "Constant '{name}' is not exported through xConstants in '{}'.",
+                            module.0
+                        ),
+                    ));
+                }
+                if issue.code == 2540 {
+                    return None;
+                }
                 let module = styles_module(checker, snapshot, receiver)?;
                 if snapshot.module_interface(&module)?.classes.contains(name) {
                     return None;
@@ -373,6 +402,7 @@ fn dictionary_module_at(
         }
         for &decl in symbol.declarations() {
             if decl.kind() == Kind::VariableDeclaration
+                && decl.as_variable_declaration().name().kind() == Kind::Identifier
                 && decl.as_variable_declaration().name().text() != name
                 && let Some(value) = decl.as_variable_declaration().initializer()
                 && let Some(module) = dictionary_module_at(
@@ -386,6 +416,7 @@ fn dictionary_module_at(
                 return Some(module);
             }
             if decl.kind() == Kind::VariableDeclaration
+                && decl.as_variable_declaration().name().kind() == Kind::Identifier
                 && decl.as_variable_declaration().name().text() == name
                 && let Some(module) = stylesheet(snapshot, decl)
             {

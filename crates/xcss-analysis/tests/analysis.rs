@@ -426,11 +426,15 @@ fn resolves_injections_parameters_vars_and_classes() {
 }
 #[test]
 fn edits_global_index_and_preserves_snapshots() {
-    let mut h = host(&[("a", "@injection shared {}"), ("b", ".b { @:shared; }")]);
+    let mut h = host(&[
+        ("a.global.xcss", "@injection shared {}"),
+        ("b", ".b { @:shared; }"),
+    ]);
     let old = h.snapshot();
     assert!(old.diagnostics().is_empty());
     let parsed = old.syntax(&id("b")).unwrap() as *const _;
-    h.set_file(id("c"), 1, "@injection shared {}").unwrap();
+    h.set_file(id("c.global.xcss"), 1, "@injection shared {}")
+        .unwrap();
     let conflict = h.snapshot();
     assert!(
         conflict
@@ -439,10 +443,13 @@ fn edits_global_index_and_preserves_snapshots() {
             .any(|d| d.code == "binding.ambiguous-injection")
     );
     assert_eq!(parsed, conflict.syntax(&id("b")).unwrap() as *const _);
-    h.remove_file(&id("c"), 2).unwrap();
+    h.remove_file(&id("c.global.xcss"), 2).unwrap();
     assert!(h.snapshot().diagnostics().is_empty());
     assert!(old.diagnostics().is_empty());
-    assert_eq!(h.set_file(id("c"), 1, ""), Err(UpdateError::StaleRevision));
+    assert_eq!(
+        h.set_file(id("c.global.xcss"), 1, ""),
+        Err(UpdateError::StaleRevision)
+    );
 }
 #[test]
 fn resolution_precedence_and_exact_names() {
@@ -450,7 +457,7 @@ fn resolution_precedence_and_exact_names() {
         ("a", "@injection same {} @injection foo-bar {}"),
         (
             "b",
-            "@injection same {} @injection foo_bar {} .b { @:same; @:foo_bar; @:foo-bar; }",
+            "@import { foo-bar } from \"a\"; @injection same {} @injection foo_bar {} .b { @:same; @:foo_bar; @:foo-bar; }",
         ),
         (
             "c",
@@ -458,6 +465,7 @@ fn resolution_precedence_and_exact_names() {
         ),
     ]);
     h.set_resolution(id("c"), "a", Some(id("a")));
+    h.set_resolution(id("b"), "a", Some(id("a")));
     assert!(
         h.snapshot().diagnostics().is_empty(),
         "{:#?}",

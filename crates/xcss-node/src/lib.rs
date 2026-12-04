@@ -50,6 +50,14 @@ pub struct NativeCompilation {
     pub utilities: Option<NativeUtilities>,
 }
 #[napi(object, object_from_js = false)]
+pub struct NativeConstants {
+    pub success: bool,
+    #[napi(ts_type = "Record<string, string>")]
+    pub values: StringMap,
+    pub source_dependencies: Vec<String>,
+    pub diagnostics: Vec<NativeDiagnostic>,
+}
+#[napi(object, object_from_js = false)]
 pub struct NativeUtilities {
     pub css: String,
     pub source_map: String,
@@ -478,6 +486,32 @@ impl Compiler {
         });
         convert_compilation(result, &snapshot)
     }
+    #[napi]
+    pub fn compile_constants(&mut self, entry: String) -> NativeConstants {
+        let snapshot = self.analysis_snapshot();
+        match xcss_core::generate_constants(&snapshot, &FileId(entry), &self.assets) {
+            Ok(result) => NativeConstants {
+                success: true,
+                values: StringMap(result.values),
+                source_dependencies: result
+                    .source_dependencies
+                    .into_iter()
+                    .map(|f| f.0)
+                    .collect(),
+                diagnostics: Vec::new(),
+            },
+            Err(errors) => NativeConstants {
+                success: false,
+                values: StringMap(BTreeMap::new()),
+                source_dependencies: Vec::new(),
+                diagnostics: errors
+                    .into_iter()
+                    .map(|d| convert_diagnostic(d, &snapshot))
+                    .collect(),
+            },
+        }
+    }
+
     #[napi]
     pub fn compile(
         &mut self,

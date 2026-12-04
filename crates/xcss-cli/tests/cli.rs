@@ -513,8 +513,16 @@ fn writes_one_shared_utility_stylesheet_with_imports_and_maps() {
         "@util trim($n: integer = 3) { max-height: $n * 1lh; background: url('./icon.svg'); }",
     )
     .unwrap();
-    fs::write(root.join("a.xcss"), ".a { @:trim; } span { @:trim(4); }").unwrap();
-    fs::write(root.join("b.xcss"), ".b { @:trim(3); }").unwrap();
+    fs::write(
+        root.join("a.xcss"),
+        "@import { trim } from './util.xcss'; .a { @:trim; } span { @:trim(4); }",
+    )
+    .unwrap();
+    fs::write(
+        root.join("b.xcss"),
+        "@import { trim } from './util.xcss'; .b { @:trim(3); }",
+    )
+    .unwrap();
     let output = run(&root, "a.xcss", "dist/out.css");
     assert!(
         output.status.success(),
@@ -740,7 +748,7 @@ fn cross_figma_import_overwrites_and_preserves_outputs_on_invalid_input() {
     assert_eq!(fs::read_to_string(&globals).unwrap(), ":root {\n}\n");
     assert!(!root.join("src/figma/themes.xcss").exists());
     assert!(!root.join("src/figma/themes.gen.xcss").exists());
-    fs::write(root.join("entry.xcss"),"@import './src/figma/globals.gen.xcss'; @import './src/figma/typography.gen.xcss'; .body { @:Body; }").unwrap();
+    fs::write(root.join("entry.xcss"),"@import './src/figma/globals.gen.xcss'; @import { Body } from './src/figma/typography.gen.xcss'; .body { @:Body; }").unwrap();
     let compile = Command::new(env!("CARGO_BIN_EXE_xcss"))
         .current_dir(&root)
         .args(["compile", "entry.xcss", "--output", "out.css"])
@@ -762,7 +770,7 @@ fn cross_figma_import_overwrites_and_preserves_outputs_on_invalid_input() {
         fs::read_to_string(&themes).unwrap(),
         "[data-theme=\"Dark\"] {\n}\n"
     );
-    fs::write(root.join("entry.xcss"),"@import './src/figma/globals.gen.xcss'; @import './src/figma/themes.gen.xcss'; @import './src/figma/typography.gen.xcss'; .body { @:Body; }").unwrap();
+    fs::write(root.join("entry.xcss"),"@import './src/figma/globals.gen.xcss'; @import './src/figma/themes.gen.xcss'; @import { Body } from './src/figma/typography.gen.xcss'; .body { @:Body; }").unwrap();
     let compile = Command::new(env!("CARGO_BIN_EXE_xcss"))
         .current_dir(&root)
         .args(["compile", "entry.xcss", "--output", "out.css"])

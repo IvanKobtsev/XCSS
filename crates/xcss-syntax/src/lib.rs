@@ -527,6 +527,7 @@ impl Parser<'_> {
                 ":" => NodeKind::Call,
                 "import" => NodeKind::Import,
                 "content" => NodeKind::Content,
+                "export" => NodeKind::Constant,
                 _ if raw.starts_with('@') => NodeKind::AtRule,
                 _ if raw.starts_with('$') && !raw.starts_with("$:") => NodeKind::Constant,
                 _ if vars => NodeKind::Variable,

@@ -244,8 +244,9 @@ Generated custom-property names are available in Rust/Node artifact metadata.
 
 Injection imports use `@import ns from "./library.xcss"` or
 `@import { outlined } from "./library.xcss"`. They import definitions, never the
-library's unrelated selectors. Local definitions win; otherwise globally unique
-injections can be called without imports. Expansion-generated classes belong to
+library's unrelated selectors. Local definitions win over named imports, then
+unique definitions in `*.global.xcss`. Regular-file callables require imports.
+Expansion-generated classes belong to
 the caller. Definition-owned variables and asset URLs retain their origins.
 
 Compile-time constants use `$name = value;` or `$name: type = value;`. They are
@@ -267,7 +268,26 @@ $gradient = linear-gradient(to right, #000 --start, #fff (--end + --offset));
 Types are inferred from values and typed references. Supply an annotation when
 the type is unknown. Constants work in values, injection arguments/defaults,
 and media/supports/container conditions. Injection-local constants may depend on
-parameters. Constants are file-local and have no import/export syntax.
+parameters. Import top-level constants with `@import { $name } from "./tokens.xcss"`
+or access namespace constants as `tokens.$name`. Top-level global-file constants
+are implicitly available across XCSS; nested constants remain lexical.
+
+Mark a top-level constant with `@export` to expose it to TS/TSX:
+
+```xcss
+@export $header-height = 20px;
+```
+
+```tsx
+import { xConstants as headerConstants } from "./Header.xcss";
+import styles, { xConstants } from "./Button.xcss";
+console.log(headerConstants.headerHeight); // "20px"
+```
+
+`xConstants` has camel-cased keys and readonly string properties. Constants-only
+imports load values without loading module CSS or creating a default-export
+connection. `@export` is not needed for XCSS imports. XC-520 warns when a marked
+constant has no TS/TSX value usage in the configured project.
 
 Classes, IDs, and animation names are scoped. Functional and nonfunctional
 `:local`/`:global` switches are supported. Use `@util` to share styles between

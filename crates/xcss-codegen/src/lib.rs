@@ -59,6 +59,78 @@ pub struct GeneratedProject {
     pub diagnostics: Vec<Diagnostic>,
     pub utilities: Option<GeneratedUtilities>,
 }
+
+#[derive(Clone, Debug)]
+pub struct GeneratedConstants {
+    pub values: BTreeMap<String, String>,
+    pub source_dependencies: Vec<FileId>,
+}
+
+/// Expand marked values without lowering or emitting the module's stylesheet.
+pub fn generate_constants(
+    snapshot: &AnalysisSnapshot,
+    entry: &FileId,
+    options: &GenerateOptions,
+) -> Result<GeneratedConstants, Vec<Diagnostic>> {
+    let mut required = BTreeSet::from([entry.clone()]);
+    loop {
+        let before = required.len();
+        for dependency in snapshot.dependencies() {
+            if required.contains(&dependency.from) {
+                required.insert(dependency.to.clone());
+            }
+        }
+        if required.len() == before {
+            break;
+        }
+    }
+    let errors: Vec<_> = snapshot
+        .diagnostics()
+        .iter()
+        .filter(|d| d.severity == Severity::Error && required.contains(&d.location.file))
+        .cloned()
+        .collect();
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let Some(interface) = snapshot.module_interface(entry) else {
+        return Err(vec![Diagnostic::error(
+            "generate.module",
+            entry,
+            TextRange::default(),
+            "Unknown XCSS module",
+        )]);
+    };
+    let output_identity = options
+        .output_paths
+        .get(entry)
+        .map(String::as_str)
+        .unwrap_or(&entry.0);
+    let mut lower = lower::Lowerer::new(
+        snapshot,
+        entry,
+        output_identity,
+        options.source_root.as_deref(),
+    );
+    lower.asset_resolutions = Some(&options.asset_resolutions);
+    lower.sources.insert(entry.clone());
+    let mut values = BTreeMap::new();
+    for (key, id) in &interface.constants {
+        let (parse, initial) = snapshot.constant_initializer(*id).unwrap();
+        let value = values::render(
+            &mut lower,
+            parse,
+            &initial,
+            &lower::Frame::default(),
+            values::Context::default(),
+        )?;
+        values.insert(key.clone(), value.text.trim().to_owned());
+    }
+    Ok(GeneratedConstants {
+        values,
+        source_dependencies: lower.sources.into_iter().collect(),
+    })
+}
 #[derive(Clone, Debug)]
 pub struct GeneratedUtilities {
     pub css: String,

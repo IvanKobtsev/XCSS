@@ -5,7 +5,7 @@ import { Compiler, inspect } from '@cross-css/native'
 import type { NativeArtifact, NativeClassUsagePlan, NativeCompilation } from '@cross-css/native'
 import { normalizePath, type Plugin, type ModuleNode, type ViteDevServer } from 'vite'
 import { createCssId, createVirtualId, cssAssetUrls, isCrossCssId, parseVirtualId } from './internal.js'
-import { defaultXcssImports, hasIntrinsicXVars } from './connection.js'
+import { constantsImports, constantsImportTransform, defaultXcssImports, hasIntrinsicXVars } from './connection.js'
 import { classProject } from './class-project.js'
 import { transformSolid } from './solid-transform.js'
 import { transformReact } from './react-transform.js'
@@ -111,8 +111,9 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
   }
   function reportSharedWarnings(warn: (warning: { message: string; id: string }) => void) {
     for (const diagnostic of classPlan?.diagnostics ?? []) {
-      if (diagnostic.code !== 'XC-514' || reportedClassWarnings.has(diagnostic.moduleId)) continue
-      reportedClassWarnings.add(diagnostic.moduleId)
+      const key = diagnostic.code + ':' + diagnostic.moduleId + ':' + diagnostic.span.start
+      if (!['XC-514', 'XC-520'].includes(diagnostic.code) || reportedClassWarnings.has(key)) continue
+      reportedClassWarnings.add(key)
       warn({ message: diagnostic.message, id: fileFor(diagnostic.moduleId) })
     }
   }
@@ -158,7 +159,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       for (const warning of classPlan?.diagnostics.filter(item => item.severity === 'warning' && item.moduleId === file) ?? []) {
         this.warn({ message: warning.message, id, loc: { file: id, line: warning.line, column: warning.column - 1 } })
       }
-      const diagnostic = classPlan?.diagnostics.find(item => ['XC-001', 'XC-002', 'XC-003', 'XC-007', 'XC-008', 'XC-009', 'XC-011', 'XC-012', 'XC-013', 'XC-014', 'XC-015', 'XC-016', 'XC-017', 'XC-018'].includes(item.code) && item.moduleId === file)
+      const diagnostic = classPlan?.diagnostics.find(item => ['XC-001', 'XC-002', 'XC-003', 'XC-007', 'XC-008', 'XC-009', 'XC-011', 'XC-012', 'XC-013', 'XC-014', 'XC-015', 'XC-016', 'XC-017', 'XC-018', 'XC-019', 'XC-020'].includes(item.code) && item.moduleId === file)
       if (diagnostic) this.error({ message: diagnostic.message, id, loc: { file: id, line: diagnostic.line, column: diagnostic.column - 1 } })
       let owner = classPlan?.connections[file]
       if (!owner) {
@@ -185,7 +186,8 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       if (!sites.length) {
         const transformed = /\.[jt]sx$/i.test(id) ? (framework === 'solid' ? transformSolid(code, id, variableNames, stateAttributes) : transformReact(code, id, variableNames, stateAttributes)) : undefined
         const prelude = globalImport()
-        return prelude ? { code: prelude + (transformed?.code ?? code), map: null } : transformed
+        const output = constantsImportTransform(transformed?.code ?? code, id, prelude)
+        return prelude || output.code !== code ? { code: output.code, map: transformed ? null : output.map } : transformed
       }
       const literalStarts = new Set<number>()
       const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
@@ -232,7 +234,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       let output = render(0, code.length)
       if (/\.[jt]sx$/i.test(id)) output = (framework === 'solid' ? transformSolid(output, id, variableNames, stateAttributes) : transformReact(output, id, variableNames, stateAttributes))?.code ?? output
       const helperImport = 'import { resolveVariants as ' + variants + ', resolveVariantProps as ' + variantProps + ' } from "@cross-css/vite";'
-      return { code: globalImport() + output + '\n' + helperImport + '\n' + [...imports].map(path => 'import ' + JSON.stringify(path) + ';').join('\n'), map: null }
+      return { code: globalImport() + constantsImports(output, id) + '\n' + helperImport + '\n' + [...imports].map(path => 'import ' + JSON.stringify(path) + ';').join('\n'), map: null }
     },
     async resolveId(source, importer, options) {
       if (source === globalCssId() || source === utilityModuleId || source === utilityCssId() || source === layerCssId()) return source
@@ -295,6 +297,33 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       }
       for (const module of sources.keys()) this.addWatchFile(fileFor(module))
       const entry = idFor(virtual.sourcePath)
+      if (virtual.kind === 'constants') {
+        const result = compiler.compileConstants(entry)
+        if (!result.success) this.error(result.diagnostics[0]?.message ?? 'Could not compile XCSS constants')
+        for (const dependency of result.sourceDependencies) this.addWatchFile(fileFor(dependency))
+        const imports: string[] = []
+        const entries = Object.entries(result.values).map(([key, value]) => {
+          let expression = JSON.stringify(value)
+          const urls = cssAssetUrls(value)
+          if (urls.length) {
+            const parts: string[] = []
+            let cursor = 0
+            for (const match of urls) {
+              if (/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(match.url)) continue
+              const suffixStart = match.url.search(/[?#]/)
+              const path = suffixStart < 0 ? match.url : match.url.slice(0, suffixStart)
+              const suffix = suffixStart < 0 ? '' : match.url.slice(suffixStart)
+              const binding = '__xcssAsset' + imports.length
+              imports.push('import ' + binding + ' from ' + JSON.stringify(path + '?url') + ';')
+              parts.push(JSON.stringify(value.slice(cursor, match.start) + 'url("'), binding, JSON.stringify(suffix + '")'))
+              cursor = match.end
+            }
+            if (parts.length) { parts.push(JSON.stringify(value.slice(cursor))); expression = parts.join(' + ') }
+          }
+          return '[' + JSON.stringify(key) + ', ' + expression + ']'
+        })
+        return { code: imports.join('\n') + '\nexport const xConstants = Object.fromEntries([' + entries.join(',') + ']);', map: null, moduleSideEffects: false }
+      }
       const result = compiler.compile(entry, false, virtual.kind === 'bundle', virtual.kind !== 'bundle' && virtual.mode === 'module')
       const artifacts = resultFor(result, error => this.error(error))
       for (const diagnostic of result.diagnostics) if (diagnostic.severity === 'warning') this.warn({ message: diagnostic.message, id: fileFor(diagnostic.moduleId) })
@@ -343,7 +372,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       else imports.push(globalImport())
       const dictionary = (values: Record<string, string>) => 'JSON.parse(' + JSON.stringify(JSON.stringify(values)) + ')'
       return {
-        code: [...imports, 'export default ' + dictionary(artifact.classes) + ';'].join('\n'),
+        code: [...imports, 'export { xConstants } from ' + JSON.stringify(virtual.sourcePath + '?xcss-constants') + ';', 'export default ' + dictionary(artifact.classes) + ';'].join('\n'),
         map: null,
         moduleSideEffects: true,
       }

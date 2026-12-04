@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Breaking: injections, utils, functions, and constants in regular XCSS modules require explicit imports for cross-module access. Top-level definitions in `*.global.xcss` remain implicitly available. Add constant named imports and namespace values such as `theme.$gap`.
+- Add `@export $name = value;` and the named TS/TSX `xConstants` dictionary with camel-cased, readonly string properties. Constants-only imports load values without loading module CSS or creating a default-export connection. The marker is not required for XCSS imports.
+- Add suppressible XC-520 warnings for marked constants without TS/TSX value usage, plus constant navigation, completion, hover, references, and `renameConstant` edits across XCSS and TypeScript.
+
 - Breaking: move variant application from `xClass` to `xVariant` in React and Solid. `xVariant` accepts a variant label or flat array with conditional false/null/undefined entries, resolves literals against the connected module, and emits scoped classes. Import `Variants` only from the file's default-imported XCSS module, including type-only files. XC-017 reports invalid variant inputs and XC-018 reports foreign `Variants` imports; typed variants remaining in `xClass` report XC-009.
 
 - Add custom element states through `xState` in React and Solid. Boolean keys use `$:selected`; string union values use qualified selectors such as `$:phase--draft`. Emit module-scoped data attributes, infer state contracts from JSX, and support diagnostics, completion, hover, navigation, references, formatting, and selector specificity.

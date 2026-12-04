@@ -383,11 +383,12 @@ impl AnalysisSnapshot {
                 .map(|parameter| parameter.range.start)
         });
         let mut names = BTreeMap::new();
-        for symbol in self.symbols().iter().filter(|symbol| {
-            symbol.location.file == *file
-                && matches!(symbol.kind, SymbolKind::Constant | SymbolKind::Parameter)
-        }) {
-            if let Some(id) = self.0.lexical_at(scope, &symbol.name, range.start) {
+        for symbol in self
+            .symbols()
+            .iter()
+            .filter(|symbol| matches!(symbol.kind, SymbolKind::Constant | SymbolKind::Parameter))
+        {
+            if let Some(id) = self.0.constant_at(file, scope, &symbol.name, range.start).0 {
                 let resolved = &self.0.symbols[id.0];
                 if resolved.kind == SymbolKind::Parameter
                     && default_parameter.is_some_and(|start| resolved.location.range.start >= start)
@@ -395,6 +396,21 @@ impl AnalysisSnapshot {
                     continue;
                 }
                 names.insert(resolved.name.clone(), id);
+            }
+        }
+        for import in self.imports().iter().filter(|i| i.location.file == *file) {
+            if let Some(namespace) = import
+                .symbol
+                .and_then(|id| self.symbol(id))
+                .filter(|s| s.kind == SymbolKind::Namespace)
+            {
+                for symbol in self.symbols().iter().filter(|s| {
+                    s.kind == SymbolKind::Constant
+                        && Some(&s.location.file) == import.target_file.as_ref()
+                        && self.0.scopes[s.scope.0].parent.is_none()
+                }) {
+                    names.insert(format!("{}.{}", namespace.name, symbol.name), symbol.id);
+                }
             }
         }
         names.into_iter().collect()
@@ -427,6 +443,7 @@ impl AnalysisSnapshot {
                         s.kind,
                         SymbolKind::Injection | SymbolKind::Util | SymbolKind::Function
                     ) && s.name == symbol.name
+                        && s.location.file.is_global()
                 })
                 .collect();
             let target = self

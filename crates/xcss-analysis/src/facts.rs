@@ -175,6 +175,7 @@ pub struct Expression {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DependencyKind {
+    Constant,
     Import,
     Injection,
     Function,

@@ -7,8 +7,9 @@ import { Compiler } from '../../../packages/native/index.js'
 test('component cascade layers override specificity in either stylesheet order', async ({ page }) => {
   const c = new Compiler()
   c.setFile('button.xcss', 1, '@util fill($color: color) { background-color: $color; } .root.root { color: red; @:fill(red); }')
-  c.setFile('submit.xcss', 1, '.root { color: blue; @:fill(blue); }')
-  c.setFile('form.xcss', 1, '.root { color: green; @:fill(green); } @unlayered { .escape { color: purple; } }')
+  c.setFile('submit.xcss', 1, '@import { fill } from "./button.xcss"; .root { color: blue; @:fill(blue); }')
+  c.setFile('form.xcss', 1, '@import { fill } from "./button.xcss"; .root { color: green; @:fill(green); } @unlayered { .escape { color: purple; } }')
+  for (const file of ['submit.xcss', 'form.xcss']) c.setResolution(file, './button.xcss', 'button.xcss')
   const plan = c.planClassUsage('tsconfig.json', [
     { path: 'tsconfig.json', text: '{"compilerOptions":{"strict":true,"jsx":"preserve","module":"esnext","moduleResolution":"bundler"},"files":["app.tsx"]}' },
     ...[['button', 'b'], ['submit', 's'], ['form', 'f']].map(([name, binding]) => ({ path: name + '-styles.ts', text: `import styles from './${name}.xcss'; export const ${binding} = styles;` })),

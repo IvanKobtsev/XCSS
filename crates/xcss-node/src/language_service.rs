@@ -18,6 +18,11 @@ pub struct EditorLocation {
     pub range: EditorRange,
 }
 #[napi(object)]
+pub struct EditorRenameEdit {
+    pub location: EditorLocation,
+    pub new_text: String,
+}
+#[napi(object)]
 pub struct EditorDiagnostic {
     pub code: String,
     pub label: String,
@@ -546,6 +551,26 @@ impl LanguageService {
             .collect()
     }
     #[napi]
+    pub fn rename_constant(
+        &mut self,
+        uri: String,
+        position: EditorPosition,
+        new_name: String,
+    ) -> Option<Vec<EditorRenameEdit>> {
+        self.inner
+            .snapshot()
+            .rename_constant(&FileId(uri), input(position), &new_name)
+            .map(|edits| {
+                edits
+                    .into_iter()
+                    .map(|edit| EditorRenameEdit {
+                        location: location(edit.location),
+                        new_text: edit.new_text,
+                    })
+                    .collect()
+            })
+    }
+    #[napi]
     pub fn symbols_at(
         &mut self,
         uri: String,
@@ -557,6 +582,9 @@ impl LanguageService {
             .into_iter()
             .map(|symbol| {
                 let (module, kind, name, group) = match symbol {
+                    service::ExportedSymbol::Constant(module, name) => {
+                        (module, "constant", name, None)
+                    }
                     service::ExportedSymbol::Class(module, name) => (module, "class", name, None),
                     service::ExportedSymbol::Group(module, name) => {
                         (module, "variantGroup", name, None)
@@ -585,6 +613,7 @@ impl LanguageService {
             .filter_map(|symbol| {
                 let module = FileId(symbol.module);
                 match symbol.kind.as_str() {
+                    "constant" => Some(service::ExportedSymbol::Constant(module, symbol.name)),
                     "class" => Some(service::ExportedSymbol::Class(module, symbol.name)),
                     "variantGroup" => Some(service::ExportedSymbol::Group(module, symbol.name)),
                     "variantMember" => Some(service::ExportedSymbol::Member(

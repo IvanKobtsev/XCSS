@@ -22,7 +22,104 @@ pub struct DefinitionDetails {
     pub targets: Vec<EditorLocation>,
 }
 
+pub struct RenameEdit {
+    pub location: EditorLocation,
+    pub new_text: String,
+}
+
 impl ServiceSnapshot {
+    /// Rename a constant across XCSS bindings and its camel-cased TS properties.
+    pub fn rename_constant(
+        &self,
+        file: &FileId,
+        position: Position,
+        new_name: &str,
+    ) -> Option<Vec<RenameEdit>> {
+        let name = new_name.strip_prefix('$').unwrap_or(new_name);
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+            || name.starts_with(|c: char| c.is_ascii_digit())
+        {
+            return None;
+        }
+        let name = format!("${name}");
+        let offset = self.offset(file, position)?;
+        let exported = self.exported_symbols_at(file, offset);
+        let symbol = if let Some(ExportedSymbol::Constant(module, key)) = exported.first() {
+            self.0
+                .symbol(*self.0.module_interface(module)?.constants.get(key)?)?
+        } else {
+            self.0
+                .symbol_at(file, offset)
+                .filter(|s| s.kind == SymbolKind::Constant)?
+        };
+        if self.0.symbols().iter().any(|s| {
+            s.id != symbol.id
+                && s.location.file == symbol.location.file
+                && s.name == name
+                && matches!(s.kind, SymbolKind::Constant | SymbolKind::Parameter)
+        }) {
+            return None;
+        }
+        let key = xcss_analysis::constant_key(&name);
+        if key.is_empty() || !key.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+            return None;
+        }
+        if self
+            .0
+            .module_interface(&symbol.location.file)?
+            .constants
+            .iter()
+            .any(|(k, id)| k == &key && *id != symbol.id)
+        {
+            return None;
+        }
+        let mut edits = Vec::new();
+        let mut locations = vec![symbol.location.clone()];
+        locations.extend(self.0.references_to(symbol.id).map(|r| r.location.clone()));
+        locations.sort_by_key(|l| (l.file.clone(), l.range.start, l.range.end));
+        locations.dedup();
+        for location in locations {
+            let parse = self.0.syntax(&location.file)?;
+            let old = parse.slice(location.range);
+            let text = if let Some((namespace, _)) = old.split_once(".$") {
+                format!("{namespace}.{name}")
+            } else {
+                name.clone()
+            };
+            edits.push(RenameEdit {
+                location: self.location(&location)?,
+                new_text: text,
+            });
+        }
+        let old_key = self
+            .0
+            .module_interface(&symbol.location.file)?
+            .constants
+            .iter()
+            .find(|(_, id)| **id == symbol.id)
+            .map(|(key, _)| key);
+        if let Some(old_key) = old_key {
+            let identity = ExportedSymbol::Constant(symbol.location.file.clone(), old_key.clone());
+            for occurrence in &self.editor_index().occurrences {
+                if occurrence.symbols.contains(&identity) {
+                    let text = if let Some(binding) = &occurrence.local_binding {
+                        format!("{key}: {binding}")
+                    } else {
+                        key.clone()
+                    };
+                    edits.push(RenameEdit {
+                        location: self.location(&occurrence.location)?,
+                        new_text: text,
+                    });
+                }
+            }
+        }
+        Some(edits)
+    }
+
     pub fn definition_details(
         &self,
         file: &FileId,
@@ -83,6 +180,16 @@ impl ServiceSnapshot {
 
     fn navigation_targets(&self, target: &NavigationTarget) -> Vec<EditorLocation> {
         let (file, kind, keyword) = match target {
+            NavigationTarget::Constants(file) => {
+                return self
+                    .0
+                    .module_interface(file)
+                    .into_iter()
+                    .flat_map(|i| i.constants.values())
+                    .filter_map(|id| self.0.symbol(*id))
+                    .filter_map(|s| self.location(&s.location))
+                    .collect();
+            }
             NavigationTarget::Module(file) => {
                 return self
                     .location(&Location {
@@ -150,9 +257,21 @@ impl ServiceSnapshot {
             .iter()
             .filter(|item| {
                 item.location.file == *file
-                    && matches!(item.symbols.first(), Some(ExportedSymbol::Class(..)))
+                    && matches!(
+                        item.symbols.first(),
+                        Some(ExportedSymbol::Class(..) | ExportedSymbol::Constant(..))
+                    )
             })
-            .map(|item| (item.location.range, "xcssClassMember"));
+            .map(|item| {
+                (
+                    item.location.range,
+                    if matches!(item.symbols.first(), Some(ExportedSymbol::Constant(..))) {
+                        "variable"
+                    } else {
+                        "xcssClassMember"
+                    },
+                )
+            });
         let extras = index
             .navigation
             .get(file)
@@ -234,6 +353,20 @@ impl ServiceSnapshot {
                 }
             }
         }
+        if let Some(symbol) = self
+            .0
+            .symbol_at(file, offset)
+            .filter(|s| s.kind == SymbolKind::Constant)
+            && let Some((key, _)) = self
+                .0
+                .module_interface(&symbol.location.file)
+                .and_then(|i| i.constants.iter().find(|(_, id)| **id == symbol.id))
+        {
+            return vec![ExportedSymbol::Constant(
+                symbol.location.file.clone(),
+                key.clone(),
+            )];
+        }
         let Some(class) = self
             .0
             .symbol_at(file, offset)
@@ -263,6 +396,12 @@ impl ServiceSnapshot {
 
     fn declarations<'a>(&'a self, symbol: &ExportedSymbol) -> &'a [Location] {
         match symbol {
+            ExportedSymbol::Constant(file, key) => self
+                .0
+                .module_interface(file)
+                .and_then(|i| i.constants.get(key))
+                .and_then(|id| self.0.symbol(*id))
+                .map_or(&[], |s| std::slice::from_ref(&s.location)),
             ExportedSymbol::Class(file, name) => self
                 .0
                 .module_interface(file)
@@ -297,6 +436,19 @@ impl ServiceSnapshot {
         }
         let mut locations = Vec::new();
         for symbol in symbols {
+            if let ExportedSymbol::Constant(file, key) = symbol
+                && let Some(id) = self
+                    .0
+                    .module_interface(file)
+                    .and_then(|i| i.constants.get(key))
+            {
+                locations.extend(
+                    self.0
+                        .references_to(*id)
+                        .filter(|r| r.role != ReferenceRole::Declaration)
+                        .map(|r| &r.location),
+                );
+            }
             let declarations = self.declarations(symbol);
             if include_declaration {
                 locations.extend(declarations);
@@ -415,11 +567,17 @@ impl ServiceSnapshot {
         match value_completion(parse, offset) {
             Some(ValueCompletion::Lexical(range)) => {
                 let expected = self.0.expected_property_type(file, range);
+                let namespace = parse.slice(range).split_once(".$").map(|(ns, _)| ns);
                 return Some(
                     self.0
                         .visible_lexical_symbols(file, range)
                         .into_iter()
                         .filter_map(|(name, id)| {
+                            if namespace.is_some_and(|ns| !name.starts_with(&format!("{ns}.$")))
+                                || namespace.is_none() && name.contains(".$")
+                            {
+                                return None;
+                            }
                             let symbol = self.0.symbol(id)?;
                             if symbol.kind == SymbolKind::Constant
                                 && !expected.accepts(&symbol.value_type)
@@ -427,7 +585,11 @@ impl ServiceSnapshot {
                                 return None;
                             }
                             Some(xcss_typescript::Completion {
-                                new_text: format!("${}", css_identifier(name.strip_prefix('$')?)),
+                                new_text: if let Some((ns, member)) = name.split_once(".$") {
+                                    format!("{}.${}", css_identifier(ns), css_identifier(member))
+                                } else {
+                                    format!("${}", css_identifier(name.strip_prefix('$')?))
+                                },
                                 label: name,
                                 kind: if symbol.kind == SymbolKind::Constant {
                                     "constant"
@@ -657,7 +819,15 @@ fn value_completion(parse: &xcss_syntax::ParseResult, offset: usize) -> Option<V
                 .get(index + 1)
                 .filter(|next| next.kind == TokenKind::Word && next.range.start == token.range.end)
                 .map_or(token.range.end, |next| next.range.end);
-            (offset <= end).then_some(TextRange::new(token.range.start, end))
+            let start = if index >= 2
+                && parse.slice(tokens[index - 1].range) == "."
+                && tokens[index - 2].kind == TokenKind::Word
+            {
+                tokens[index - 2].range.start
+            } else {
+                token.range.start
+            };
+            (offset <= end).then_some(TextRange::new(start, end))
         });
         let range = lexical
             .unwrap_or_else(|| current.map_or(TextRange::new(offset, offset), |token| token.range));

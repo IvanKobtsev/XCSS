@@ -17,6 +17,7 @@ use crate::{
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Symbol {
+    Constant(FileId, String),
     Class(FileId, String),
     Group(FileId, String),
     Member(FileId, String, String),
@@ -25,6 +26,8 @@ pub enum Symbol {
 pub struct Occurrence {
     pub location: Location,
     pub symbols: Vec<Symbol>,
+    /// Shorthand destructuring keeps this local binding when its exported key changes.
+    pub local_binding: Option<String>,
 }
 
 pub struct Completion {
@@ -36,12 +39,14 @@ pub struct Completion {
 
 #[derive(Default)]
 pub struct EditorIndex {
+    pub used_constants: BTreeSet<(FileId, String)>,
     pub occurrences: Vec<Occurrence>,
     pub navigation: BTreeMap<FileId, Vec<Navigation>>,
     sites: BTreeMap<FileId, Vec<Site>>,
 }
 
 pub enum NavigationTarget {
+    Constants(FileId),
     Module(FileId),
     Vars(FileId),
     Variants(FileId),
@@ -61,6 +66,7 @@ struct Site {
 }
 
 enum Scope {
+    Constants(FileId),
     Classes(FileId),
     Variables(FileId),
     Groups(FileId),
@@ -113,6 +119,13 @@ impl Insertion {
 impl Scope {
     fn resolve(&self, snapshot: &AnalysisSnapshot, name: &str) -> Vec<Symbol> {
         match self {
+            Self::Constants(file)
+                if snapshot
+                    .module_interface(file)
+                    .is_some_and(|i| i.constants.contains_key(name)) =>
+            {
+                vec![Symbol::Constant(file.clone(), name.into())]
+            }
             Self::Classes(file)
                 if snapshot
                     .module_interface(file)
@@ -144,6 +157,14 @@ impl Scope {
     }
 
     fn candidates(&self, snapshot: &AnalysisSnapshot) -> BTreeMap<String, &'static str> {
+        if let Self::Constants(file) = self {
+            return snapshot
+                .module_interface(file)
+                .into_iter()
+                .flat_map(|i| i.constants.keys())
+                .map(|name| (name.clone(), "constant"))
+                .collect();
+        }
         if let Self::Variables(file) = self {
             return snapshot
                 .module_interface(file)
@@ -176,7 +197,7 @@ impl Scope {
                         .map(|name| Symbol::Member(file.clone(), group.clone(), name.clone()))
                 })
                 .collect(),
-            Self::Variables(_) => unreachable!(),
+            Self::Variables(_) | Self::Constants(_) => unreachable!(),
         };
         symbols
             .into_iter()
@@ -188,12 +209,16 @@ impl Scope {
 impl Symbol {
     fn label(&self) -> &str {
         match self {
-            Self::Class(_, name) | Self::Group(_, name) | Self::Member(_, _, name) => name,
+            Self::Class(_, name)
+            | Self::Constant(_, name)
+            | Self::Group(_, name)
+            | Self::Member(_, _, name) => name,
         }
     }
 
     fn kind(&self) -> &'static str {
         match self {
+            Self::Constant(..) => "constant",
             Self::Class(..) => "class",
             Self::Group(..) => "variantGroup",
             Self::Member(..) => "variantMember",
@@ -249,7 +274,11 @@ pub fn editor_index(project: &Project, snapshot: &AnalysisSnapshot) -> Result<Ed
     })
 }
 
-fn collect(program: &Program, project: &Project, snapshot: &AnalysisSnapshot) -> EditorIndex {
+pub(crate) fn collect(
+    program: &Program,
+    project: &Project,
+    snapshot: &AnalysisSnapshot,
+) -> EditorIndex {
     let mut index = EditorIndex::default();
     let context = Context::default();
     for &file in program.source_files() {
@@ -266,6 +295,7 @@ fn collect(program: &Program, project: &Project, snapshot: &AnalysisSnapshot) ->
         let mut checker = program.get_type_checker_for_file_exclusive(&context, file);
         let (owner, _) = crate::connection::resolve(&mut checker, snapshot, file, &id);
         let mut collector = Collector {
+            type_depth: 0,
             owner,
             snapshot,
             id: &id,
@@ -279,6 +309,7 @@ fn collect(program: &Program, project: &Project, snapshot: &AnalysisSnapshot) ->
 }
 
 struct Collector<'a> {
+    type_depth: usize,
     owner: Option<FileId>,
     snapshot: &'a AnalysisSnapshot,
     id: &'a FileId,
@@ -289,7 +320,103 @@ struct Collector<'a> {
 
 impl Collector<'_> {
     fn visit(&mut self, node: P<Node>) {
+        let type_node = matches!(
+            node.kind(),
+            Kind::TypeQuery
+                | Kind::TypeAliasDeclaration
+                | Kind::TypeReference
+                | Kind::InterfaceDeclaration
+                | Kind::TypeLiteral
+        );
+        self.type_depth += usize::from(type_node);
+        if node.kind() == Kind::Identifier
+            && let Some(module) = crate::diagnostics::dictionary_module(
+                self.checker,
+                self.snapshot,
+                node,
+                "xConstants",
+            )
+        {
+            let mut parent = node.parent();
+            let mut ignore = false;
+            while let Some(p) = parent {
+                if matches!(p.kind(), Kind::ImportDeclaration | Kind::ExportDeclaration) {
+                    ignore = true;
+                    break;
+                }
+                if matches!(
+                    p.kind(),
+                    Kind::PropertyAccessExpression | Kind::ElementAccessExpression
+                ) {
+                    ignore = true;
+                    break;
+                }
+                if p.kind() == Kind::VariableDeclaration {
+                    ignore = true;
+                    break;
+                }
+                if !matches!(
+                    p.kind(),
+                    Kind::ImportSpecifier
+                        | Kind::NamedImports
+                        | Kind::ImportClause
+                        | Kind::ParenthesizedExpression
+                        | Kind::AsExpression
+                        | Kind::SatisfiesExpression
+                ) {
+                    break;
+                }
+                parent = p.parent();
+            }
+            if !ignore {
+                self.use_constants(&module, None);
+            }
+        }
         match node.kind() {
+            Kind::VariableDeclaration => {
+                let declaration = node.as_variable_declaration();
+                if let Some(value) = declaration.initializer()
+                    && let Some(module) = crate::diagnostics::dictionary_module(
+                        self.checker,
+                        self.snapshot,
+                        value,
+                        "xConstants",
+                    )
+                    && declaration.name().kind() == Kind::ObjectBindingPattern
+                {
+                    let name = declaration.name();
+                    for &element in name.as_binding_pattern().elements().nodes() {
+                        if element.kind() != Kind::BindingElement {
+                            continue;
+                        }
+                        let binding = element.as_binding_element();
+                        if binding.dot_dot_dot_token().is_some() {
+                            self.use_constants(&module, None);
+                            continue;
+                        }
+                        if let Some(key) = binding.property_name().or(binding.name()) {
+                            if key.kind() == Kind::ComputedPropertyName {
+                                self.use_constants(&module, None);
+                            } else {
+                                self.use_constants(&module, Some(key.text()));
+                                self.site(
+                                    node_range(self.file, key),
+                                    Scope::Constants(module.clone()),
+                                    Insertion::Identifier,
+                                    Some(key.text()),
+                                );
+                                if binding.property_name().is_none()
+                                    && let Some(occurrence) = self.index.occurrences.last_mut()
+                                    && occurrence.location.file == *self.id
+                                    && occurrence.location.range == node_range(self.file, key)
+                                {
+                                    occurrence.local_binding = Some(key.text().into());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             Kind::ImportSpecifier => self.import(node),
             Kind::ImportClause => {
                 if let Some(name) = node.as_import_clause().name()
@@ -342,6 +469,7 @@ impl Collector<'_> {
             self.visit(child);
             false
         });
+        self.type_depth -= usize::from(type_node);
     }
 
     fn navigation(
@@ -389,6 +517,7 @@ impl Collector<'_> {
             let target = match export {
                 "styles" => NavigationTarget::Module(module.clone()),
                 "Variants" => NavigationTarget::Variants(module.clone()),
+                "xConstants" => NavigationTarget::Constants(module.clone()),
                 _ => return,
             };
             self.navigation(node_range(self.file, node), target, Some("xcssImport"));
@@ -397,6 +526,40 @@ impl Collector<'_> {
 
     fn access(&mut self, receiver: P<Node>, key: P<Node>, bracket: bool) {
         let receiver_range = node_range(self.file, receiver);
+        if let Some(module) = crate::diagnostics::dictionary_module(
+            self.checker,
+            self.snapshot,
+            receiver,
+            "xConstants",
+        ) {
+            self.navigation(
+                receiver_range,
+                NavigationTarget::Constants(module.clone()),
+                None,
+            );
+            if bracket && !ast::is_string_literal_like(key) {
+                self.use_constants(&module, None);
+                self.site(
+                    node_range(self.file, key),
+                    Scope::Constants(module),
+                    Insertion::Quoted,
+                    None,
+                );
+            } else {
+                self.use_constants(&module, Some(key.text()));
+                if bracket {
+                    self.string(key, Scope::Constants(module), false);
+                } else {
+                    self.site(
+                        node_range(self.file, key),
+                        Scope::Constants(module),
+                        Insertion::Identifier,
+                        Some(key.text()),
+                    );
+                }
+            }
+            return;
+        }
         if let Some(module) = styles_module(self.checker, self.snapshot, receiver) {
             self.navigation(
                 receiver_range,
@@ -417,6 +580,23 @@ impl Collector<'_> {
                 if range.start == range.end {
                     self.site(range, Scope::Classes(module), Insertion::Quoted, None);
                 }
+            }
+        }
+    }
+
+    fn use_constants(&mut self, module: &FileId, key: Option<&str>) {
+        if self.type_depth > 0 {
+            return;
+        }
+        if let Some(interface) = self.snapshot.module_interface(module) {
+            for name in interface
+                .constants
+                .keys()
+                .filter(|name| key.is_none_or(|key| key == name.as_str()))
+            {
+                self.index
+                    .used_constants
+                    .insert((module.clone(), name.clone()));
             }
         }
     }
@@ -616,7 +796,10 @@ impl Collector<'_> {
                     variant = p.as_jsx_attribute().name().text() == "xVariant";
                 }
                 Kind::PropertyAssignment
-                    if p.as_property_assignment().name().text() == "xVariant" =>
+                    if matches!(
+                        p.as_property_assignment().name().kind(),
+                        Kind::Identifier | Kind::StringLiteral
+                    ) && p.as_property_assignment().name().text() == "xVariant" =>
                 {
                     variant = true
                 }
@@ -712,6 +895,7 @@ impl Collector<'_> {
             let symbols = scope.resolve(self.snapshot, name);
             if !symbols.is_empty() {
                 self.index.occurrences.push(Occurrence {
+                    local_binding: None,
                     location: Location {
                         file: self.id.clone(),
                         range,

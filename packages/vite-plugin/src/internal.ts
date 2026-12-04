@@ -17,18 +17,20 @@ export function cssAssetUrls(css: string): Array<{ start: number; end: number; u
   }
   return result
 }
-export interface VirtualXcssId { id: string; sourcePath: string; kind: 'module' | 'css' | 'bundle'; mode: 'module' | 'inline' | 'url' }
+export interface VirtualXcssId { id: string; sourcePath: string; kind: 'module' | 'css' | 'bundle' | 'constants'; mode: 'module' | 'inline' | 'url' }
 export function isCrossCssId(id: string): boolean { return /\.xcss$/i.test(id.split('?', 1)[0]) }
 export function createVirtualId(resolvedId: string): VirtualXcssId | null {
   const [path, query = ''] = resolvedId.split('?')
   if (!isCrossCssId(path)) return null
   const params = new URLSearchParams(query)
   if (params.has('inline') && params.has('url')) throw new Error('XCSS cannot combine ?inline and ?url')
-  for (const key of params.keys()) if (!['inline', 'url', 't', 'import'].includes(key)) throw new Error('Unsupported XCSS query: ' + key)
+  for (const key of params.keys()) if (!['inline', 'url', 't', 'import', 'xcss-constants'].includes(key)) throw new Error('Unsupported XCSS query: ' + key)
+  if (params.has('xcss-constants') && (params.has('inline') || params.has('url'))) throw new Error('Constants cannot combine with stylesheet queries')
   const sourcePath = normalizePath(path.replaceAll('\\', '/'))
   params.set(XCSS_SOURCE_PARAM, sourcePath)
-  params.set('xcss-kind', 'module')
-  return { id: sourcePath + '.js?' + params, sourcePath, kind: 'module', mode: params.has('inline') ? 'inline' : params.has('url') ? 'url' : 'module' }
+  const kind = params.has('xcss-constants') ? 'constants' : 'module'
+  params.set('xcss-kind', kind)
+  return { id: sourcePath + '.js?' + params, sourcePath, kind, mode: params.has('inline') ? 'inline' : params.has('url') ? 'url' : 'module' }
 }
 export function createCssId(sourcePath: string, bundle = false, mode = ''): string {
   const params = new URLSearchParams({ [XCSS_SOURCE_PARAM]: sourcePath, 'xcss-kind': bundle ? 'bundle' : 'css' })
@@ -40,6 +42,6 @@ export function parseVirtualId(id: string): VirtualXcssId | null {
   const params = new URLSearchParams(id.slice(query + 1))
   const sourcePath = params.get(XCSS_SOURCE_PARAM)
   const kind = params.get('xcss-kind')
-  if (!sourcePath || !['module', 'css', 'bundle'].includes(kind ?? '')) return null
+  if (!sourcePath || !['module', 'css', 'bundle', 'constants'].includes(kind ?? '')) return null
   return { id, sourcePath: normalizePath(sourcePath.replaceAll('\\', '/')), kind: kind as VirtualXcssId['kind'], mode: params.has('inline') ? 'inline' : params.has('url') ? 'url' : 'module' }
 }

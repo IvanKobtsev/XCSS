@@ -74,6 +74,80 @@ struct Collected {
 }
 
 impl Database {
+    fn top_constant(&self, file: &FileId, name: &str) -> Option<SymbolId> {
+        self.symbols
+            .iter()
+            .find(|s| {
+                s.location.file == *file
+                    && s.name == name
+                    && s.kind == SymbolKind::Constant
+                    && self.scopes[s.scope.0].parent.is_none()
+            })
+            .map(|s| s.id)
+    }
+
+    /// Resolve a value name; the boolean distinguishes ambiguous global lookup.
+    fn constant_at(
+        &self,
+        file: &FileId,
+        scope: ScopeId,
+        name: &str,
+        offset: usize,
+    ) -> (Option<SymbolId>, bool) {
+        if let Some((namespace, member)) = name.split_once('.') {
+            let target = self
+                .imports
+                .iter()
+                .find(|i| {
+                    i.location.file == *file
+                        && i.symbol.is_some_and(|id| {
+                            self.symbols[id.0].kind == SymbolKind::Namespace
+                                && self.symbols[id.0].name == namespace
+                        })
+                })
+                .and_then(|i| i.target_file.as_ref());
+            return (target.and_then(|f| self.top_constant(f, member)), false);
+        }
+        if let Some(id) = self.lexical_at(scope, name, offset) {
+            return (Some(id), false);
+        }
+        // A later or self-referencing lexical declaration cannot fall back to an import/global.
+        let mut current = Some(scope);
+        while let Some(scope) = current {
+            if self.scopes[scope.0].symbols.iter().any(|id| {
+                let s = &self.symbols[id.0];
+                s.kind == SymbolKind::Constant && s.name == name
+            }) {
+                return (None, false);
+            }
+            current = self.scopes[scope.0].parent;
+        }
+        if let Some(import) = self.imports.iter().find(|i| {
+            i.location.file == *file
+                && self.files[file].slice(i.location.range).starts_with('$')
+                && decode_identifier(self.files[file].slice(i.location.range)) == name
+        }) {
+            return (import.symbol, false);
+        }
+        let candidates: Vec<_> = self
+            .symbols
+            .iter()
+            .filter(|s| {
+                s.kind == SymbolKind::Constant
+                    && s.location.file.is_global()
+                    && s.name == name
+                    && self.scopes[s.scope.0].parent.is_none()
+            })
+            .collect();
+        (
+            if candidates.len() == 1 {
+                Some(candidates[0].id)
+            } else {
+                None
+            },
+            candidates.len() > 1,
+        )
+    }
     fn scope_at(&self, file: &FileId, range: TextRange) -> Option<ScopeId> {
         self.node_scopes
             .iter()
@@ -294,7 +368,13 @@ fn analyze(
             });
         }
         for (name, range) in &import.names {
-            let symbol = target.as_ref().and_then(|f| db.callable(f, name));
+            let symbol = target.as_ref().and_then(|f| {
+                if name.starts_with('$') {
+                    db.top_constant(f, name)
+                } else {
+                    db.callable(f, name)
+                }
+            });
             db.imports.push(ImportBinding {
                 location: Location {
                     file: import.file.clone(),
@@ -309,7 +389,7 @@ fn analyze(
                     "binding.missing-export",
                     &import.file,
                     *range,
-                    message!["Callable ", Part::backtick(name), " is not exported"],
+                    message!["Symbol ", Part::backtick(name), " is not exported"],
                 );
             }
             if named
@@ -387,6 +467,7 @@ fn analyze(
                         s.kind,
                         SymbolKind::Injection | SymbolKind::Util | SymbolKind::Function
                     ) && s.name == name
+                        && s.location.file.is_global()
                 })
                 .map(|s| s.id)
                 .collect();
@@ -1007,7 +1088,27 @@ fn analyze_references(db: &mut Database, parse: &ParseResult) {
         {
             continue;
         }
-        let (name, range) = if raw == "$" {
+        let qualified = token.kind == TokenKind::Word
+            && tokens
+                .get(i + 1)
+                .is_some_and(|t| parse.slice(t.range) == ".")
+            && tokens
+                .get(i + 2)
+                .is_some_and(|t| parse.slice(t.range) == "$")
+            && tokens.get(i + 3).is_some_and(|t| t.kind == TokenKind::Word);
+        if raw == "$" && i > 0 && parse.slice(tokens[i - 1].range) == "." {
+            continue;
+        }
+        let (name, range) = if qualified {
+            (
+                format!(
+                    "{}.${}",
+                    decode_identifier(raw),
+                    decode_identifier(parse.slice(tokens[i + 3].range))
+                ),
+                TextRange::new(token.range.start, tokens[i + 3].range.end),
+            )
+        } else if raw == "$" {
             if let Some(next) = tokens.get(i + 1) {
                 (
                     format!(
@@ -1031,10 +1132,18 @@ fn analyze_references(db: &mut Database, parse: &ParseResult) {
         {
             continue;
         }
+        if db
+            .imports
+            .iter()
+            .any(|import| import.location.file == *file && import.location.range == range)
+        {
+            continue;
+        }
         if is_transition_property_name(parse, range) {
             continue;
         }
-        if name.starts_with('$') && !reference_value_position(parse, range) {
+        let constant_name = name.starts_with('$') || qualified;
+        if constant_name && !reference_value_position(parse, range) {
             db.error("binding.constant-position", file, range,
                 "Constants and parameters can only be referenced in values and supported at-rule conditions");
         }
@@ -1049,11 +1158,32 @@ fn analyze_references(db: &mut Database, parse: &ParseResult) {
             continue;
         }
         let scope = db.scope_at(file, range);
-        let target = if name.starts_with('$') {
-            scope.and_then(|scope| db.lexical_at(scope, &name, range.start))
+        let (target, ambiguous) = if constant_name {
+            scope
+                .map(|scope| db.constant_at(file, scope, &name, range.start))
+                .unwrap_or_default()
         } else {
-            db.local(file, &name, SymbolKind::Variable)
+            (db.local(file, &name, SymbolKind::Variable), false)
         };
+        if qualified {
+            let namespace = name.split_once('.').unwrap().0;
+            db.references.push(Reference {
+                role: ReferenceRole::Read,
+                name: namespace.into(),
+                location: Location {
+                    file: file.clone(),
+                    range: token.range,
+                },
+                target: db.local(file, namespace, SymbolKind::Namespace),
+            });
+        }
+        if let Some(id) = target.filter(|id| db.symbols[id.0].kind == SymbolKind::Constant) {
+            db.dependencies.push(Dependency {
+                from: file.clone(),
+                to: db.symbols[id.0].location.file.clone(),
+                kind: DependencyKind::Constant,
+            });
+        }
         if let Some(target) = target.filter(|id| db.symbols[id.0].kind == SymbolKind::Parameter) {
             let in_default = parse
                 .tree
@@ -1077,7 +1207,31 @@ fn analyze_references(db: &mut Database, parse: &ParseResult) {
                 );
             }
         }
-        if name.starts_with('$') && target.is_none() {
+        if ambiguous {
+            db.error(
+                "binding.ambiguous-constant",
+                file,
+                range,
+                message!["Ambiguous constant ", Part::backtick(&name)],
+            );
+        } else if constant_name
+            && target.is_none()
+            && !db.imports.iter().any(|import| {
+                if import.location.file != *file {
+                    return false;
+                }
+                if let Some((namespace, _)) = name.split_once('.') {
+                    import.target_file.is_none()
+                        && import.symbol.is_some_and(|id| {
+                            db.symbols[id.0].kind == SymbolKind::Namespace
+                                && db.symbols[id.0].name == namespace
+                        })
+                } else {
+                    import.symbol.is_none()
+                        && decode_identifier(parse.slice(import.location.range)) == name
+                }
+            })
+        {
             db.error(
                 "binding.parameter-scope",
                 file,
@@ -1098,6 +1252,21 @@ fn analyze_references(db: &mut Database, parse: &ParseResult) {
             target,
         });
     }
+}
+
+/// JavaScript constant keys use the same hyphen conversion as xVars.
+pub fn constant_key(name: &str) -> String {
+    let mut parts = name
+        .trim_start_matches('$')
+        .split('-')
+        .filter(|p| !p.is_empty());
+    let mut key = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let mut chars = part.chars();
+        key.extend(chars.next().unwrap().to_uppercase());
+        key.push_str(chars.as_str());
+    }
+    key
 }
 fn reference_value_position(parse: &ParseResult, range: TextRange) -> bool {
     let contains = |r: TextRange| r.start <= range.start && r.end >= range.end;

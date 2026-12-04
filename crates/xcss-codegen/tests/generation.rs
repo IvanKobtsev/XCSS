@@ -155,8 +155,13 @@ fn selector_combinations_fail_with_a_bounded_diagnostic() {
 #[test]
 fn flattened_selector_fragments_and_repeated_declarations_keep_source_maps() {
     let library = "@injection nested { &.active { width: 9px; } }";
-    let caller = ".parent { @:nested; color: red; &.child { height: 7px; } color: blue; }";
-    let result = compile(&[("lib.xcss", library), ("a.xcss", caller)], "a.xcss", &[]).unwrap();
+    let caller = "@import { nested } from 'lib'; .parent { @:nested; color: red; &.child { height: 7px; } color: blue; }";
+    let result = compile(
+        &[("lib.xcss", library), ("a.xcss", caller)],
+        "a.xcss",
+        &[("a.xcss", "lib", "lib.xcss")],
+    )
+    .unwrap();
     let module = &result.modules[0];
     let mut map = parcel_sourcemap::SourceMap::from_json("/", &module.source_map).unwrap();
     let generated = xcss_source::SourceFile::new(id("css"), 0, module.css.clone());
@@ -344,10 +349,12 @@ fn raw_expands_in_injections_and_shared_utilities() {
 #[test]
 fn raw_source_maps_preserve_unicode_and_following_declarations() {
     let library = "@injection i { @raw {\r\n/* 😀 */ color: future(é);\r\n} }";
-    let caller = "@raw {} .a { @:i; width: 123px; } .b { @:i; height: 234px; }";
+    let caller =
+        "@import { i } from 'lib'; @raw {} .a { @:i; width: 123px; } .b { @:i; height: 234px; }";
     let mut host = AnalysisHost::new();
     host.set_file(id("lib.xcss"), 1, library).unwrap();
     host.set_file(id("a.xcss"), 1, caller).unwrap();
+    host.set_resolution(id("a.xcss"), "lib", Some(id("lib.xcss")));
     let snapshot = host.snapshot();
     for minify in [false, true] {
         for bundle in [false, true] {
@@ -463,11 +470,14 @@ fn utilities_share_across_modules_and_preserve_conditions_assets_and_maps() {
         ),
         (
             "src/a.xcss",
-            ".a { @:trim(3); } @media (width > 10px) { @layer components { .c { @:trim; } } } .parent { &:hover { @:trim(4); } }",
+            "@import { trim } from 'util'; .a { @:trim(3); } @media (width > 10px) { @layer components { .c { @:trim; } } } .parent { &:hover { @:trim(4); } }",
         ),
-        ("src/b.xcss", ".b { @:trim; }"),
+        ("src/b.xcss", "@import { trim } from 'util'; .b { @:trim; }"),
     ] {
         host.set_file(id(file), 1, source).unwrap();
+    }
+    for file in ["src/a.xcss", "src/b.xcss"] {
+        host.set_resolution(id(file), "util", Some(id("lib/util.xcss")));
     }
     let snapshot = host.snapshot();
     let options = GenerateOptions {
@@ -610,8 +620,13 @@ fn imported_utilities_names_and_rule_order_are_stable() {
 fn utility_layer_preludes_global_keyframes_and_bundle_assets_keep_their_meaning() {
     let mut host = AnalysisHost::new();
     host.set_file(id("lib/util.xcss"), 1, "@keyframes :global(spin) { to { opacity: 1; } } @util u { animation: spin 1s; background: url('./icon.svg'); }").unwrap();
-    host.set_file(id("src/a.xcss"), 1, "@layer components, utils; .a { @:u; }")
-        .unwrap();
+    host.set_file(
+        id("src/a.xcss"),
+        1,
+        "@import { u } from 'util'; @layer components, utils; .a { @:u; }",
+    )
+    .unwrap();
+    host.set_resolution(id("src/a.xcss"), "util", Some(id("lib/util.xcss")));
     let snapshot = host.snapshot();
     let project = generate(&snapshot, &id("src/a.xcss"), &GenerateOptions::default()).unwrap();
     let shared = project.utilities.unwrap();
@@ -648,11 +663,20 @@ fn invalid_unrelated_utils_do_not_poison_ordinary_injection_consumers() {
                 "injection.xcss",
                 "@injection ordinary { .child { color: red; } }",
             ),
-            ("invalid-util.xcss", "@util invalid { @:ordinary; }"),
-            ("a.xcss", ".a { @:ordinary; }"),
+            (
+                "invalid-util.xcss",
+                "@import { ordinary } from 'injection'; @util invalid { @:ordinary; }",
+            ),
+            (
+                "a.xcss",
+                "@import { ordinary } from 'injection'; .a { @:ordinary; }",
+            ),
         ],
         "a.xcss",
-        &[],
+        &[
+            ("a.xcss", "injection", "injection.xcss"),
+            ("invalid-util.xcss", "injection", "injection.xcss"),
+        ],
     )
     .unwrap();
     assert!(project.modules[0].classes.contains_key("child"));
@@ -764,7 +788,7 @@ fn registrations_inference_defaults_and_wildcards() {
 }
 #[test]
 fn injection_substitution_content_scope_and_assets() {
-    let result=compile(&[("lib/mixins.xcss","@vars { --ink: color = red; } @injection outline($size: length = 1px) { border-width: $size; color: --ink; .icon { background: url('./icon.svg'); @content; @content; } } .unrelated { color: blue; }"),("src/a.xcss",".a { @:outline(2px) { width: --gap; } }")],"src/a.xcss",&[]).unwrap();
+    let result=compile(&[("lib/mixins.xcss","@vars { --ink: color = red; } @injection outline($size: length = 1px) { border-width: $size; color: --ink; .icon { background: url('./icon.svg'); @content; @content; } } .unrelated { color: blue; }"),("src/a.xcss","@import { outline } from 'mixins'; .a { @:outline(2px) { width: --gap; } }")],"src/a.xcss",&[("src/a.xcss", "mixins", "lib/mixins.xcss")]).unwrap();
     let module = &result.modules[0];
     assert!(module.classes.contains_key("icon"));
     assert!(!module.css.contains("unrelated"));
@@ -880,8 +904,13 @@ fn stable_names_and_defaults() {
 #[test]
 fn maps_injection_declarations_arguments_and_content_to_their_origins() {
     let library = "@injection f($size: length) { width: $size; @content; }";
-    let caller = ".a { @:f(9px) { height: 7px; } }";
-    let result = compile(&[("lib.xcss", library), ("a.xcss", caller)], "a.xcss", &[]).unwrap();
+    let caller = "@import { f } from 'lib'; .a { @:f(9px) { height: 7px; } }";
+    let result = compile(
+        &[("lib.xcss", library), ("a.xcss", caller)],
+        "a.xcss",
+        &[("a.xcss", "lib", "lib.xcss")],
+    )
+    .unwrap();
     let module = &result.modules[0];
     let mut map = parcel_sourcemap::SourceMap::from_json("/", &module.source_map).unwrap();
     let generated = xcss_source::SourceFile::new(id("css"), 0, module.css.clone());
@@ -1204,8 +1233,13 @@ fn functions_preserve_arithmetic_grouping_and_register_initializers() {
 #[test]
 fn function_expansion_is_bounded_and_maps_keep_argument_origins() {
     let library = "@function f($size: length) => min($size, 10vw);";
-    let caller = ".a { width: @:f(9px); }";
-    let result = compile(&[("lib.xcss", library), ("a.xcss", caller)], "a.xcss", &[]).unwrap();
+    let caller = "@import { f } from 'lib'; .a { width: @:f(9px); }";
+    let result = compile(
+        &[("lib.xcss", library), ("a.xcss", caller)],
+        "a.xcss",
+        &[("a.xcss", "lib", "lib.xcss")],
+    )
+    .unwrap();
     let module = &result.modules[0];
     assert!(module.source_dependencies.contains(&id("lib.xcss")));
     let mut map = parcel_sourcemap::SourceMap::from_json("/", &module.source_map).unwrap();

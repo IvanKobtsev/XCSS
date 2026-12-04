@@ -118,8 +118,9 @@ Extensions include top-level `@vars { [local] --name[: type] [= initial]; }`,
 `@injection name($parameter: type [= default]) { ... }`, `@:name(arguments)`
 with an optional content block, and `@content;` inside injections. Parameters
 are lexical. Names are case sensitive; hyphens and underscores are distinct.
-Local injection definitions take precedence over named imports, then globally
-unique definitions. Namespace calls use `@:namespace.member(...)`.
+Local injection definitions take precedence over named imports, then unique
+definitions in `*.global.xcss`. Callables in other regular files require an
+explicit import. Namespace calls use `@:namespace.member(...)`.
 
 Values support bare custom-property references, arithmetic and transition
 property groups. `content: preserve` is a generator directive. Undeclared custom
@@ -298,6 +299,9 @@ TSX imports. Files are emitted once in normalized project-relative path order,
 before module styles. Use filename prefixes or CSS layers to control precedence.
 Global files preserve class and keyframe names; explicit `@vars` declarations
 still receive unique suffixes.
+Top-level injections, utils, functions, and constants in global files are implicitly
+available to other XCSS files. Duplicate global names require an explicit import
+to disambiguate them. Regular-file definitions do not enter this global lookup.
 
 ```xcss
 // theme.global.xcss
@@ -437,14 +441,15 @@ and `@raw` contents do not count. All `*.global.xcss` files are exempt. This
 warning is available without TypeScript configuration and can be suppressed with
 `// @xcss-ignore xc-511` immediately before a declaration.
 
-XC-512 warns on `$` constants without reads in their module. XC-513 warns on
+XC-512 warns on unmarked `$` constants without reads in XCSS, including reads from
+other modules. XC-513 warns on
 unused parameters declared by `@function`, `@injection` and `@util`. Reads bind
 to the specific declaration, so using a parameter in one callable does not mark
 a same-named parameter in another as used. References in defaults, initializers,
 nested rules and uncalled callables count; supplying an argument to a call does
 not count as reading the parameter. Comments, strings and `@raw` contents do not
-count. These warnings also apply in `*.global.xcss` files, where constants and
-parameters retain lexical scope. Suppress them with `// @xcss-ignore xc-512` or
+count. These warnings also apply in `*.global.xcss` files. Parameters and nested
+constants retain lexical scope. Suppress them with `// @xcss-ignore xc-512` or
 `// @xcss-ignore xc-513` immediately before the declaration's name line.
 
 For an intentional extension at-rule, suppress XC-505 on its starting line:
@@ -566,10 +571,55 @@ Constants may be declared at stylesheet level or inside statement blocks. Each
 selector, at-rule block, injection body, and supplied content block has lexical
 scope. A declaration becomes visible after its initializer and remains visible
 to descendant blocks. Siblings and separate blocks with the same selector do not
-share local declarations. Top-level constants are file-local. Referencing an
+share local declarations. Top-level constants in regular files require explicit
+imports for cross-module access; top-level global-file constants are implicitly
+available. Referencing an
 undeclared, later, or self-referencing constant is an error. Redeclaration and
 shadowing of visible constants or parameters are always errors, even if the new
-value is identical. There is no reassignment or constant import/export syntax.
+value is identical. Local bindings take precedence over imported/global constants.
+There is no reassignment.
+
+Named imports can mix constants and callables; namespace values use `namespace.$name`:
+
+```xcss
+@import { $gap, rounded } from "./recipes.xcss";
+@import theme from "./theme.xcss";
+.card { padding: $gap; color: theme.$brand; @:rounded; }
+```
+
+All top-level constants are importable within XCSS without an export marker.
+Imported bindings and nested constants are not re-exported.
+
+Use `@export` to expose a top-level constant through `xConstants` in TS/TSX:
+
+```xcss
+@export $header-height: length = 20px;
+$private-color = #123;
+```
+
+```tsx
+import { xConstants as headerConstants } from "@/components/Header/Header.xcss";
+import styles, { xConstants } from "./Button.xcss";
+const height = headerConstants.headerHeight; // "20px", typed as string
+```
+
+Keys remove `$` and camel-case hyphenated names, matching `xVars`; conflicting
+keys are errors. Values are expanded CSS strings, including unitless numbers.
+Properties are readonly in TypeScript. Only marked constants from that module
+appear in its dictionary, including for global files. Marking a constant does
+not affect its visibility within XCSS.
+
+Constants-only imports load no source-module CSS and establish no default-export
+connection. They may come from any number of modules. Mixed default/constant
+imports retain normal stylesheet loading.
+
+XC-520 warns when a marked constant has no TS/TSX value usage in the configured
+project, even if XCSS uses it. Property reads and destructuring count; imports
+alone and type-only references do not. Dynamic access, enumeration, spreading,
+and passing the dictionary count conservatively as potential use of all its
+properties. This warning replaces XC-512 for marked constants and is skipped
+when TypeScript project analysis is unavailable. Suppress it with
+`// @xcss-ignore xc-520` immediately before the declaration.
 
 References work in CSS declaration values, other constant initializers, injection
 arguments/defaults, and `@media`, `@supports`, and `@container` conditions. They

@@ -34,7 +34,7 @@ pub use xcss_source::DiagnosticType;
 mod hover;
 pub use hover::{Hover, HoverParameter, HoverSignature, HoverSymbolKind, HoverType, HoverVariable};
 mod editor;
-pub use editor::{Completion, DefinitionDetails, ExportedSymbol};
+pub use editor::{Completion, DefinitionDetails, ExportedSymbol, RenameEdit};
 mod values;
 pub use css::{CssDeclaration, CssDeclarations, CssValuePart};
 pub use values::{CssFunction, CssValue, CssValues};

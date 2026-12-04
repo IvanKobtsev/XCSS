@@ -43,12 +43,16 @@ impl ServiceSnapshot {
                 .0
                 .references()
                 .iter()
-                .filter(|r| r.role == ReferenceRole::Read && r.location.file == *file)
+                .filter(|r| r.role == ReferenceRole::Read)
                 .filter_map(|r| r.target)
                 .collect();
             for symbol in self.0.symbols().iter().filter(|s| {
                 s.location.file == *file
                     && matches!(s.kind, SymbolKind::Constant | SymbolKind::Parameter)
+                    && !self
+                        .0
+                        .module_interface(file)
+                        .is_some_and(|i| i.constants.values().any(|id| *id == s.id))
                     && !reads.contains(&s.id)
             }) {
                 let (code, category, kind, scope) = match symbol.kind {

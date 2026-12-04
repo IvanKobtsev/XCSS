@@ -22,7 +22,8 @@ the isolated `xcss-typescript` integration.
 It returns owned editor facts and UTF-16 ranges without invoking generation.
 
 Analysis exposes module interfaces (exported local class names and variant
-groups), shared with generation. `xcss-typescript` embeds a pinned tsrs revision
+groups, plus marked constant keys and declaration identities), shared with
+generation. `xcss-typescript` embeds a pinned tsrs revision
 behind a host-supplied in-memory filesystem. Per-module synthetic declarations
 replace permissive XCSS types only inside that checker. Comparing precise and
 permissive checks filters unrelated TS errors. Project configuration and required
@@ -55,7 +56,8 @@ objects.
 `AnalysisHost` accepts source additions/replacements/removals with increasing
 revisions, plus explicit import-resolution updates. Deletion revisions are retained.
 Project changes reuse unchanged parse trees and invalidate semantic analysis.
-The next snapshot rebuilds semantic facts, including the global callable index.
+The next snapshot rebuilds semantic facts, including global-file callable and
+constant lookup. Regular-file definitions require explicit cross-module imports.
 Immutable snapshots remain valid after subsequent edits. Symbol/scope IDs belong
 to one snapshot. Positions use zero-based UTF-16 units; byte ranges use UTF-8.
 

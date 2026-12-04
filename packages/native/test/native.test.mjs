@@ -6,8 +6,9 @@ function compile(source) { const compiler=new Compiler(); compiler.setFile('a.xc
 test('shares composed utilities across entries and updates the union after removal', () => {
  const c = new Compiler()
  c.setFile('util.xcss', 1, '@util trim($n: integer = 3) { max-height: $n * 1lh; }')
- c.setFile('a.xcss', 1, '.a { @:trim; }')
- c.setFile('b.xcss', 1, '.b { @:trim(3); } span { @:trim(5); }')
+ c.setFile('a.xcss', 1, '@import { trim } from "util"; .a { @:trim; }')
+ c.setFile('b.xcss', 1, '@import { trim } from "util"; .b { @:trim(3); } span { @:trim(5); }')
+ for (const file of ['a.xcss', 'b.xcss']) c.setResolution(file, 'util', 'util.xcss')
  const a = c.compile('a.xcss')
  assert.equal(a.success, true)
  assert.match(a.artifacts[0].classes.a, /_util_trim_3/)
@@ -48,7 +49,7 @@ test('expands typed injections and content directly into CSS',()=>{
 })
 test('inspects injection imports',()=>{ assert.deepEqual(inspect('@import ns from "./tokens.xcss"; .a { composes: b from "./b.xcss"; }').imports,['./tokens.xcss']) })
 test('retains project state, updates global injection resolution and rejects stale revisions',()=>{
- const c=new Compiler();c.setFile('a.xcss',1,'@injection tone {}');c.setFile('b.xcss',2,'.b { @:tone; }');assert.equal(c.compile('b.xcss').success,true);c.setFile('c.xcss',3,'@injection tone {}');assert.equal(c.compile('b.xcss').success,false);c.removeFile('c.xcss',4);assert.equal(c.compile('b.xcss').success,true);assert.throws(()=>c.setFile('b.xcss',1,''),/StaleRevision/)
+ const c=new Compiler();c.setFile('a.global.xcss',1,'@injection tone {}');c.setFile('b.xcss',2,'.b { @:tone; }');assert.equal(c.compile('b.xcss').success,true);c.setFile('c.global.xcss',3,'@injection tone {}');assert.equal(c.compile('b.xcss').success,false);c.removeFile('c.global.xcss',4);assert.equal(c.compile('b.xcss').success,true);assert.throws(()=>c.setFile('b.xcss',1,''),/StaleRevision/)
 })
 
 test('class dictionaries retain JavaScript prototype-shaped names as data',()=>{const result=compile('.__proto__ { color: red; } .constructor { color: blue; }');const classes=result.artifacts[0].classes;assert.equal(Object.hasOwn(classes,'__proto__'),true);assert.equal(typeof classes.__proto__,'string');assert.equal(typeof classes.constructor,'string')})

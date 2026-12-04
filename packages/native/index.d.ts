@@ -14,6 +14,11 @@ uri: string
 range: EditorRange
 }
 
+export interface EditorRenameEdit {
+location: EditorLocation
+newText: string
+}
+
 export interface EditorDiagnostic {
 code: string
 label: string
@@ -221,6 +226,13 @@ diagnostics: Array<NativeDiagnostic>
 utilities?: NativeUtilities
 }
 
+export interface NativeConstants {
+success: boolean
+values: Record<string, string>
+sourceDependencies: Array<string>
+diagnostics: Array<NativeDiagnostic>
+}
+
 export interface NativeUtilities {
 css: string
 sourceMap: string
@@ -308,6 +320,7 @@ export declare class LanguageService {
  definition(uri: string, position: EditorPosition): Array<EditorLocation>
  definitionDetails(uri: string, position: EditorPosition): EditorDefinitionDetails | null
  references(uri: string, position: EditorPosition, includeDeclaration: boolean): Array<EditorLocation>
+ renameConstant(uri: string, position: EditorPosition, newName: string): Array<EditorRenameEdit> | null
  symbolsAt(uri: string, position: EditorPosition): Array<EditorExportedSymbol>
  referencesForSymbols(symbols: Array<EditorExportedSymbol>, includeDeclaration: boolean): Array<EditorLocation>
  completion(uri: string, position: EditorPosition): Array<EditorCompletion>
@@ -329,5 +342,6 @@ export declare class Compiler {
  setResolution(importer: string, specifier: string, target?: string | undefined | null): void
  compileUtilities(entries: Array<string>): NativeCompilation
  compileGlobals(): NativeCompilation
+ compileConstants(entry: string): NativeConstants
  compile(entry: string, minify?: boolean | undefined | null, bundle?: boolean | undefined | null, omitLayerOrder?: boolean | undefined | null): NativeCompilation
 }

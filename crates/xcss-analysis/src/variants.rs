@@ -4,6 +4,8 @@ use xcss_source::{DiagnosticPart as Part, diagnostic_message as message};
 /// The static contract of an XCSS module, independent of CSS generation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ModuleInterface {
+    /// Camel-cased JavaScript keys mapped to marked constant declarations.
+    pub constants: BTreeMap<String, SymbolId>,
     pub classes: BTreeSet<String>,
     pub variants: BTreeMap<String, Vec<String>>,
     pub class_locations: BTreeMap<String, Vec<Location>>,
@@ -172,6 +174,21 @@ pub(super) fn analyze(db: &mut Database) {
     for file in files {
         let parse = db.files[&file].clone();
         let mut interface = db.interfaces.remove(&file).unwrap_or_default();
+        for node in &parse.tree.children {
+            if let Some(constant) = parse.constant(node).filter(|c| c.exported) {
+                let name = decode_identifier(constant.name);
+                let key = constant_key(&name);
+                let symbol = db.top_constant(&file, &name).unwrap();
+                if interface.constants.insert(key.clone(), symbol).is_some() {
+                    db.error(
+                        "binding.constant-export-conflict",
+                        &file,
+                        constant.range,
+                        format!("Constants produce the same export key {key}."),
+                    );
+                }
+            }
+        }
         classes(
             db,
             &file,

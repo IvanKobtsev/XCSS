@@ -140,8 +140,10 @@ pub(super) fn render(
         ValueKind::Parameter(_) => {
             let symbol = lower
                 .snapshot
-                .symbol_at(&parse.source.id, value.range.start)
-                .map(|s| s.id);
+                .references()
+                .iter()
+                .find(|r| r.location.file == parse.source.id && r.location.range == value.range)
+                .and_then(|r| r.target);
             if let Some((definition, initial)) =
                 symbol.and_then(|id| lower.snapshot.constant_initializer(id))
             {
@@ -155,6 +157,7 @@ pub(super) fn render(
                 }
                 lower.constant_depth += 1;
                 lower.constant_expansions += 1;
+                lower.sources.insert(definition.source.id.clone());
                 // Render from the definition to retain lexical bindings and asset origins.
                 let replacement = render(lower, definition, &initial, frame, Context::default());
                 lower.constant_depth -= 1;

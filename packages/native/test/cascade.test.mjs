@@ -13,7 +13,8 @@ declare global { namespace JSX { interface IntrinsicElements { div: any } } }
 test('native plans drive every compilation path and stale levels are cleared', () => {
   const c = new Compiler()
   c.setFile('button.xcss', 1, '@util paint { color: red; } .root { @:paint; }')
-  c.setFile('form.xcss', 1, '.root { @:paint; }')
+  c.setFile('form.xcss', 1, '@import { paint } from "button"; .root { @:paint; }')
+  c.setResolution('form.xcss', 'button', 'button.xcss')
   const plan = c.planClassUsage(config.path, [config, { path: 'button-styles.ts', text: "import styles from './button.xcss'; export const b = styles;" }, { path: 'form-styles.ts', text: "import styles from './form.xcss'; export const f = styles;" }, { path: 'app.tsx', text: prelude + `
 function Button(props: { className?: ClassName }) { return <div xClass={[b.root, props.className]}/>; }
 function Form() { return <Button className={[[f.root], false, 'global']}/>; }

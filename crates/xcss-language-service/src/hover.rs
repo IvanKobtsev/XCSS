@@ -117,6 +117,31 @@ impl ServiceSnapshot {
                 constant_value: None,
             });
         }
+        if self.0.syntax(file).is_none()
+            && let Some(super::ExportedSymbol::Constant(module, key)) =
+                self.exported_symbols_at(file, offset).first()
+        {
+            let id = self.0.module_interface(module)?.constants.get(key)?;
+            let symbol = self.0.symbol(*id)?;
+            let occurrence = self
+                .editor_index()
+                .occurrences
+                .iter()
+                .find(|o| o.location.file == *file && o.location.range.contains(offset))?;
+            return Some(Hover {
+                range: self.location(&occurrence.location)?.range,
+                kind: HoverSymbolKind::Constant,
+                name: symbol.name.clone(),
+                declaration: self.location(&symbol.location)?,
+                value_type: HoverType::from(&symbol.value_type),
+                signature: None,
+                variable: None,
+                constant_value: self
+                    .0
+                    .constant_initializer(*id)
+                    .map(|(parse, initial)| parse.slice(initial.range).trim().to_owned()),
+            });
+        }
         let symbol = self.0.symbol_at(file, offset)?;
         let occurrence = self
             .0

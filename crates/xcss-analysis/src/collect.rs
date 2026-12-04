@@ -17,6 +17,14 @@ pub(super) fn collect(
     match node.kind {
         NodeKind::Constant => {
             if let Some(constant) = parse.constant(node) {
+                if constant.exported && db.scopes[scope.0].parent.is_some() {
+                    db.error(
+                        "binding.export-placement",
+                        file,
+                        node.header,
+                        "Exported constants must be top-level",
+                    );
+                }
                 let id = db.declare(
                     Location {
                         file: file.clone(),

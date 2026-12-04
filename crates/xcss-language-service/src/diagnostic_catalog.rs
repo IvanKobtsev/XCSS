@@ -17,6 +17,8 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("XC-016", "XC-016", "Unknown custom state"),
     ("XC-017", "XC-017", "Invalid xVariant value"),
     ("XC-018", "XC-018", "Variants from a non-connected module"),
+    ("XC-019", "XC-019", "Unknown constant export"),
+    ("XC-020", "XC-020", "Readonly constant export"),
     ("XC-506", "XC-506", "Undeclared variable"),
     ("XC-507", "XC-507", "Non-global root variable"),
     ("XC-508", "XC-508", "Unknown variable type"),
@@ -27,6 +29,8 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("XC-516", "XC-516", "Missing variant export"),
     ("XC-517", "XC-517", "Unsupported variant type"),
     ("XC-518", "XC-518", "Missing variant class"),
+    ("XC-520", "XC-520", "Unused constant export"),
+    ("binding.ambiguous-constant", "XC-218", "Ambiguous constant"),
     ("binding.ambiguous-function", "XC-216", "Ambiguous function"),
     (
         "binding.ambiguous-injection",
@@ -34,6 +38,11 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "Ambiguous injection",
     ),
     ("binding.callable-kind", "XC-214", "Invalid callable kind"),
+    (
+        "binding.constant-export-conflict",
+        "XC-219",
+        "Conflicting constant export",
+    ),
     (
         "binding.constant-position",
         "XC-204",
@@ -46,6 +55,11 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ),
     ("binding.content-scope", "XC-206", "Invalid content scope"),
     ("binding.duplicate", "XC-207", "Duplicate declaration"),
+    (
+        "binding.export-placement",
+        "XC-220",
+        "Invalid constant export placement",
+    ),
     (
         "binding.function-cycle",
         "XC-215",

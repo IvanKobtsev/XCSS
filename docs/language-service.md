@@ -1,5 +1,25 @@
 # Language service
 
+## Constants across modules and TypeScript
+
+Callable and constant completion follows local bindings, explicit imports, then
+unique global-file definitions. Namespace constants use `theme.$gap` in XCSS.
+Only `@export` constants appear in TypeScript's `xConstants`; their camel-cased
+keys support completion, hover, definitions, and references without a default
+module connection.
+
+`renameConstant(uri, position, newName)` returns edits across XCSS and the configured
+TS project. It updates authored `$` names and camel-cased TypeScript keys, preserving
+local destructuring bindings. Invalid names or conflicting keys return `null`.
+Rust callers use `ServiceSnapshot::rename_constant`. Hosts apply the returned
+edits together; this query does not change sources.
+
+XC-520 appears in document diagnostics for marked constants without TS/TSX value
+usage. Project analysis must be enabled and successful. Imports and type queries
+do not count; dynamic dictionary usage counts conservatively. Source-line
+suppression follows the existing `// @xcss-ignore xc-520` convention. XC-019 reports
+unknown `xConstants` keys and XC-020 reports writes to readonly properties.
+
 ## Combined checker warnings (API v9)
 
 `LanguageService.warnings(uri)` (Rust `ServiceSnapshot::warnings(file)`) returns

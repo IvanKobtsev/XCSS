@@ -173,23 +173,19 @@ $outside = 1px;
         snapshot.diagnostics(&file)
     );
     let warnings = snapshot.warnings(&file);
-    assert_eq!(warnings.len(), 4, "{warnings:?}");
+    assert_eq!(warnings.len(), 3, "{warnings:?}");
     assert_eq!(
         warnings[0].message,
-        "Constant '$outside' is unused in this module."
-    );
-    assert_eq!(
-        warnings[1].message,
         "Constant '$same' is unused in this module."
     );
-    assert_eq!(warnings[1].range.start.line, 3);
+    assert_eq!(warnings[0].range.start.line, 3);
     assert_eq!(
-        warnings[2].message,
+        warnings[1].message,
         "Parameter '$same' is unused in this callable."
     );
-    assert_eq!(warnings[2].range.start.line, 5);
+    assert_eq!(warnings[1].range.start.line, 5);
     assert_eq!(
-        warnings[3].message,
+        warnings[2].message,
         "Parameter '$unused' is unused in this callable."
     );
 }

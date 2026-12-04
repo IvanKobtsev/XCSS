@@ -5,8 +5,9 @@ pub use xcss_analysis::{
     VariableContract, VariantRequest, VariantResolutions,
 };
 pub use xcss_codegen::{
-    GenerateOptions, GeneratedModule, GeneratedProject, GeneratedUtilities, GeneratedUtilityRule,
-    generate, generate_globals, merge_utilities, project_names,
+    GenerateOptions, GeneratedConstants, GeneratedModule, GeneratedProject, GeneratedUtilities,
+    GeneratedUtilityRule, generate, generate_constants, generate_globals, merge_utilities,
+    project_names,
 };
 pub use xcss_source::{Diagnostic, FileId, Location, Severity, SourceFile, TextRange};
 

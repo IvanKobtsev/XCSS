@@ -279,6 +279,7 @@ pub struct Variable<'a> {
 }
 #[derive(Clone, Debug)]
 pub struct Constant<'a> {
+    pub exported: bool,
     pub name: &'a str,
     pub range: TextRange,
     pub annotation: Option<&'a str>,
@@ -312,7 +313,18 @@ impl ParseResult {
         if node.kind != NodeKind::Constant {
             return None;
         }
-        let tokens = self.significant(node.header);
+        let all_tokens = self.significant(node.header);
+        let exported = all_tokens
+            .first()
+            .is_some_and(|t| self.token_text(t) == "@")
+            && all_tokens
+                .get(1)
+                .is_some_and(|t| self.token_text(t) == "export");
+        let tokens = if exported {
+            &all_tokens[2..]
+        } else {
+            &all_tokens[..]
+        };
         if self.token_text(tokens.first()?) != "$"
             || tokens.get(1)?.kind != TokenKind::Word
             || tokens[0].range.end != tokens[1].range.start
@@ -336,6 +348,7 @@ impl ParseResult {
             return None;
         }
         Some(Constant {
+            exported,
             name: self.slice(range),
             range,
             annotation,
@@ -616,8 +629,17 @@ impl ParseResult {
         let names = if named {
             tokens[3..from]
                 .iter()
-                .filter(|t| t.kind == TokenKind::Word)
-                .map(|t| (self.token_text(t), t.range))
+                .enumerate()
+                .filter(|(_, t)| t.kind == TokenKind::Word)
+                .map(|(i, t)| {
+                    let start = if i > 0 && self.token_text(tokens[3 + i - 1]) == "$" {
+                        tokens[3 + i - 1].range.start
+                    } else {
+                        t.range.start
+                    };
+                    let range = TextRange::new(start, t.range.end);
+                    (self.slice(range), range)
+                })
                 .collect()
         } else {
             Vec::new()
@@ -739,6 +761,25 @@ impl ParseResult {
                     name: decode_identifier(text),
                     arguments,
                 }
+            } else if token.kind == TokenKind::Word
+                && tokens
+                    .get(*cursor + 1)
+                    .is_some_and(|t| self.token_text(t) == ".")
+                && tokens
+                    .get(*cursor + 2)
+                    .is_some_and(|t| self.token_text(t) == "$")
+                && tokens
+                    .get(*cursor + 3)
+                    .is_some_and(|t| t.kind == TokenKind::Word)
+            {
+                end = tokens[*cursor + 3].range.end;
+                let name = format!(
+                    "{}.${}",
+                    decode_identifier(text),
+                    decode_identifier(self.token_text(tokens[*cursor + 3]))
+                );
+                *cursor += 4;
+                ValueKind::Parameter(name)
             } else if text == "$"
                 && tokens
                     .get(*cursor + 1)

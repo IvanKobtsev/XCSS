@@ -12,9 +12,9 @@ describe('Vite integration',()=>{
    await writeFile(join(directory,'index.html'),'<script type="module" src="/main.js"></script>')
    await writeFile(join(directory,'main.js'),"import styles from './a.xcss'; console.log(styles); import('./lazy.js').then(console.log)")
    await writeFile(join(directory,'lazy.js'),"import styles from './b.xcss'; export default styles")
-   await writeFile(join(directory,'a.xcss'),'.a { @:trim; color: red; } span { @:trim(4); }')
-   await writeFile(join(directory,'b.xcss'),'.b { @:trim(3); }')
-   await writeFile(join(directory,'unused.xcss'),'.unused { @:trim(99); }')
+   await writeFile(join(directory,'a.xcss'),'@import { trim } from "./util.xcss"; .a { @:trim; color: red; } span { @:trim(4); }')
+   await writeFile(join(directory,'b.xcss'),'@import { trim } from "./util.xcss"; .b { @:trim(3); }')
+   await writeFile(join(directory,'unused.xcss'),'@import { trim } from "./util.xcss"; .unused { @:trim(99); }')
    await writeFile(join(directory,'util.xcss'),"@util trim($n: integer = 3) { max-height: $n * 1lh; background-image: url('./icon.svg'); }")
    await writeFile(join(directory,'icon.svg'),'<svg xmlns="http://www.w3.org/2000/svg"/>')
    const result=await build({root:directory,base:'./',configFile:false,logLevel:'silent',plugins:[xcss()],build:{write:false,assetsInlineLimit:0}})
@@ -39,13 +39,13 @@ describe('Vite integration',()=>{
   const directory=await mkdtemp(join(root,'test-utils-hmr-'))
   await writeFile(join(directory,'util.xcss'),'@util trim($n: integer = 3) { max-height: $n * 1lh; }')
   const consumer=join(directory,'a.xcss')
-  await writeFile(consumer,'.a { @:trim; }')
+  await writeFile(consumer,'@import { trim } from "./util.xcss"; .a { @:trim; }')
   const server=await createServer({root:directory,configFile:false,logLevel:'silent',plugins:[xcss()],server:{middlewareMode:true}})
   try {
    const wrapper=await server.transformRequest('/a.xcss')
    const sharedUrl=wrapper!.code.match(/import\s*["']([^"']*__xcss_utils\.css[^"']*)["']/)![1]
    expect((await server.transformRequest(sharedUrl))?.code).toContain('_util_trim_3')
-   await writeFile(consumer,'.a { @:trim(5); }')
+   await writeFile(consumer,'@import { trim } from "./util.xcss"; .a { @:trim(5); }')
    await expect.poll(async()=> (await server.transformRequest(sharedUrl))?.code.includes('_util_trim_5'),{timeout:10000}).toBe(true)
    // Separate saves beyond the filesystem watcher's duplicate-event throttle.
    await new Promise(resolve=>setTimeout(resolve,200))
@@ -83,7 +83,7 @@ describe('Vite integration',()=>{
  it('updates global injection resolution after edits, additions and removals',async()=>{
   const directory=await mkdtemp(join(root,'test-hmr-'))
   const injection='hmr-'+relative(root,directory).replace(/[^a-z0-9-]/gi,'-')
-  const library=join(directory,'library.xcss');const consumer=join(directory,'consumer.xcss');const duplicate=join(directory,'duplicate.xcss')
+  const library=join(directory,'library.global.xcss');const consumer=join(directory,'consumer.xcss');const duplicate=join(directory,'duplicate.global.xcss')
   await writeFile(library,'@injection '+injection+' { width: 11px; }');await writeFile(consumer,'.consumer { @:'+injection+'; }')
   const server=await createServer({root,configFile:false,logLevel:'silent',plugins:[xcss()],server:{middlewareMode:true}})
   try {

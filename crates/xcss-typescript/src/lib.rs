@@ -70,6 +70,11 @@ pub fn declaration(file: &FileId, interface: &ModuleInterface, precise: bool) ->
         text.push_str(&format!("  {group}: {values};\n"));
     }
     text.push_str("};\nexport type Variants<Group extends keyof Groups> = Groups[Group];\n");
+    text.push_str("export declare const xConstants: {\n");
+    for key in interface.constants.keys() {
+        text.push_str(&format!("  readonly {}: string;\n", quote(key)));
+    }
+    text.push_str("};\n");
     text
 }
 
@@ -235,6 +240,7 @@ fn run(
             let mut diagnostics = missing_modules(program, project);
             diagnostics.extend(contract_errors(program, snapshot, &issues));
             diagnostics.extend(xvars::check(program, project, snapshot).diagnostics);
+            diagnostics.extend(constant_export_warnings(program, project, snapshot));
             diagnostics
         };
         (diagnostics, issues)
@@ -247,6 +253,8 @@ pub fn class_usage(
 ) -> Result<ClassUsagePlan, String> {
     let (mut plan, issues) = with_program(project, snapshot, true, |program| {
         let mut plan = xvars::check(program, project, snapshot);
+        plan.diagnostics
+            .extend(constant_export_warnings(program, project, snapshot));
         let issues = semantic_issues(program, project);
         plan.diagnostics
             .extend(contract_errors(program, snapshot, &issues));
@@ -290,4 +298,45 @@ pub fn check(project: &Project, snapshot: &AnalysisSnapshot) -> Result<Vec<Diagn
     });
     diagnostics.dedup();
     Ok(diagnostics)
+}
+
+fn constant_export_warnings(
+    program: &tsrs_compiler::Program,
+    project: &Project,
+    snapshot: &AnalysisSnapshot,
+) -> Vec<Diagnostic> {
+    if !snapshot.files().any(|file| {
+        snapshot
+            .module_interface(file)
+            .is_some_and(|i| !i.constants.is_empty())
+    }) {
+        return Vec::new();
+    }
+    let index = editor::collect(program, project, snapshot);
+    let mut warnings = Vec::new();
+    for file in snapshot.files() {
+        for (key, id) in snapshot
+            .module_interface(file)
+            .into_iter()
+            .flat_map(|i| &i.constants)
+        {
+            if !index.used_constants.contains(&(file.clone(), key.clone())) {
+                let symbol = snapshot.symbol(*id).unwrap();
+                let mut warning = Diagnostic::error(
+                    "XC-520",
+                    file,
+                    symbol.location.range,
+                    format!(
+                        "Exported constant '{}' is not used by any TS/TSX file.",
+                        symbol.name
+                    ),
+                );
+                warning.severity = xcss_source::Severity::Warning;
+                if !snapshot.warning_suppressed(&warning) {
+                    warnings.push(warning);
+                }
+            }
+        }
+    }
+    warnings
 }
