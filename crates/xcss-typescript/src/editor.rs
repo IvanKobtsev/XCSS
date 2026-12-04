@@ -608,6 +608,56 @@ impl Collector<'_> {
         }) {
             return;
         }
+        let mut ancestor = parent;
+        let mut variant = false;
+        while let Some(p) = ancestor {
+            match p.kind() {
+                Kind::JsxAttribute => {
+                    variant = p.as_jsx_attribute().name().text() == "xVariant";
+                }
+                Kind::PropertyAssignment
+                    if p.as_property_assignment().name().text() == "xVariant" =>
+                {
+                    variant = true
+                }
+                Kind::JsxOpeningElement | Kind::JsxSelfClosingElement => {
+                    let tag = if p.kind() == Kind::JsxOpeningElement {
+                        p.as_jsx_opening_element().tag_name()
+                    } else {
+                        p.as_jsx_self_closing_element().tag_name()
+                    };
+                    if variant
+                        && tag.kind() == Kind::Identifier
+                        && tag.text().starts_with(|c: char| c.is_ascii_lowercase())
+                        && let Some(owner) = &self.owner
+                        && let Some(interface) = self.snapshot.module_interface(owner)
+                    {
+                        let groups = interface
+                            .variants
+                            .keys()
+                            .map(|g| (owner.clone(), g.clone()))
+                            .collect();
+                        self.string(
+                            node,
+                            Scope::Members(groups),
+                            parent.is_some_and(|p| p.kind() == Kind::JsxAttribute),
+                        );
+                        return;
+                    }
+                    break;
+                }
+                Kind::JsxExpression
+                | Kind::JsxAttributes
+                | Kind::ArrayLiteralExpression
+                | Kind::ParenthesizedExpression
+                | Kind::AsExpression
+                | Kind::SatisfiesExpression
+                | Kind::JsxSpreadAttribute
+                | Kind::ObjectLiteralExpression => {}
+                _ => break,
+            }
+            ancestor = p.parent();
+        }
         let jsx = parent.filter(|p| p.kind() == Kind::JsxAttribute);
         let expected = if let Some(attribute) = jsx {
             self.checker

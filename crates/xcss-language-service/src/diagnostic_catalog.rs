@@ -15,6 +15,8 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("XC-014", "XC-014", "Invalid xState value"),
     ("XC-015", "XC-015", "Conflicting custom states"),
     ("XC-016", "XC-016", "Unknown custom state"),
+    ("XC-017", "XC-017", "Invalid xVariant value"),
+    ("XC-018", "XC-018", "Variants from a non-connected module"),
     ("XC-506", "XC-506", "Undeclared variable"),
     ("XC-507", "XC-507", "Non-global root variable"),
     ("XC-508", "XC-508", "Unknown variable type"),

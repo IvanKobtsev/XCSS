@@ -5,6 +5,7 @@ import { build, createServer } from 'vite'
 import solid from '@solidjs/vite-plugin'
 import xcss from '../src/solidjs-plugin.js'
 import { fileURLToPath } from 'node:url'
+import { resolveVariants } from '../src/variants.js'
 import { compilerTimeout } from './integration-timeouts.js'
 
 const root = fileURLToPath(new URL('./fixtures/solid/', import.meta.url))
@@ -31,15 +32,18 @@ test('Solid compiler accepts XCSS in development and production', async () => {
 test('Solid bindings stay reactive and hide XCSS metadata', () => {
   let active = 'a'
   let width = '1px'
+  let variant = 'primary'
   const props = solidProps([{
     class: { existing: true },
     get xClass() { return active },
+    get xVariant() { return resolveVariants(variant, [['primary', 'primary_000'], ['secondary', 'secondary_000']]) },
     get xVars() { return { '--width': width } },
   }])
-  expect(props.class).toEqual([{ existing: true }, 'a'])
+  expect(props.class).toEqual([{ existing: true }, 'a primary_000'])
   active = 'b'
+  variant = 'secondary'
   width = '2px'
-  expect(props.class).toEqual([{ existing: true }, 'b'])
+  expect(props.class).toEqual([{ existing: true }, 'b secondary_000'])
   expect(props.style).toEqual({ '--width': '2px' })
   expect(Object.keys(props)).toEqual(['class', 'style'])
 })

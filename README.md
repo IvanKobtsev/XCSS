@@ -163,7 +163,8 @@ export function Button({ tone, width }: { tone: Variants<'Tone'>; width: number 
   return (
     <button
       className="global-button"
-      xClass={[styles.button, tone]}
+      xClass={styles.button}
+      xVariant={tone}
       xVars={{ buttonWidth: px(width) }}
     >
       Continue
@@ -173,8 +174,17 @@ export function Button({ tone, width }: { tone: Variants<'Tone'>; width: number 
 ```
 
 Use `xClass` with clsx inputs: strings, conditional values, object maps, and
-nested or dynamic arrays. Array order never changes specificity. Typed variant
-labels still resolve to scoped classes; ordinary strings are global classes.
+nested or dynamic arrays. Array order never changes specificity. Strings in
+`xClass` are global classes; pass variant labels through `xVariant` instead.
+
+`xVariant` accepts a label or flat array of labels, including `false`, `null`,
+and `undefined` for conditional entries. For example, `xVariant={['primary', active && 'secondary']}`
+resolves declared variant members from the connected module. Literal labels such
+as `xVariant="primary"` work without a `Variants` annotation. Other classes,
+unknown labels, and broad `string` values are rejected by the XCSS checker.
+Import `Variants` only from the file's default-imported XCSS module, including
+in type-only files. Aliases do not change this restriction. Typed variants in
+`xClass` produce a migration error; move them to `xVariant`.
 
 XCSS assigns module cascade layers from JSX passes to `ClassName`-typed component
 props. A component's own styles sit above the components receiving them; wrappers

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: move variant application from `xClass` to `xVariant` in React and Solid. `xVariant` accepts a variant label or flat array with conditional false/null/undefined entries, resolves literals against the connected module, and emits scoped classes. Import `Variants` only from the file's default-imported XCSS module, including type-only files. XC-017 reports invalid variant inputs and XC-018 reports foreign `Variants` imports; typed variants remaining in `xClass` report XC-009.
+
 - Add custom element states through `xState` in React and Solid. Boolean keys use `$:selected`; string union values use qualified selectors such as `$:phase--draft`. Emit module-scoped data attributes, infer state contracts from JSX, and support diagnostics, completion, hover, navigation, references, formatting, and selector specificity.
 
 - Breaking: make module styles the default export and remove `cssVars`. A TS/TSX file connects to one default-imported XCSS module; additional named, type-only, and side-effect imports remain allowed. Use `xVars={{ boxHeight: px(20) }}` with aliases from the connected module. XC-011 reports multiple connections and XC-012 reports `xVars` without a connection. React/Solid mapping and editor completion/navigation use that module.

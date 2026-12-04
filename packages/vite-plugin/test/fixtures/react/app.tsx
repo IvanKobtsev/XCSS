@@ -27,7 +27,4 @@ export const html = renderToStaticMarkup(<>{element}{withoutStyle}<Component {..
   <ForwardedButtons className={styles.override} variant="secondary" />
 </>)
 
-const sharedVariants: readonly import('./button-variants.xcss').Variants<'Button'>[] = ['secondary']
-const variantProps = { xClass: sharedVariants }
-export const variantHtml = renderToStaticMarkup(<div {...variantProps} />)
-export const originalVariant = sharedVariants[0]
+export { variantHtml, originalVariant, literalHtml, quotedHtml } from './variant-view.js'

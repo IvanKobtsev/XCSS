@@ -13,6 +13,8 @@ const root = fileURLToPath(new URL('./fixtures/react/', import.meta.url))
 interface Fixture {
   styles: Record<string, string>
   html: string
+  quotedHtml: string
+  literalHtml: string
   variantHtml: string
   originalVariant: string
   ref: unknown
@@ -29,6 +31,10 @@ function checkFixture(app: Fixture) {
   expect(app.html).toContain('<b>A</b><i>B</i>')
   expect(app.variantHtml).toContain('class="secondary_000"')
   expect(app.originalVariant).toBe('secondary')
+  expect(app.quotedHtml).toBe('<div class="secondary_000"></div>')
+  expect(app.literalHtml).toContain('class="global firstButton_000 primary_000"')
+  expect(app.literalHtml.toLowerCase()).not.toContain('xvariant')
+  expect(app.variantHtml.toLowerCase()).not.toContain('xvariant')
   expect(app.html).toContain('<span>24px</span>')
   expect(app.html).toMatch(/data-selected-xcss-[a-f0-9]+="true"/)
   expect(app.html).toMatch(/data-phase--draft-xcss-[a-f0-9]+="true"/)
@@ -36,7 +42,7 @@ function checkFixture(app: Fixture) {
   expect(app.html).not.toContain('xVars')
   expect(app.html.toLowerCase()).not.toContain('xclass')
   expect(app.html).toContain('class="global ' + app.styles.box + ' ' + app.styles.box + '"')
-  expect(app.html).toMatch(/id="first" class="firstButton_000 secondary_000 override_000"/)
+  expect(app.html).toMatch(/id="first" class="firstButton_000 override_000 secondary_000"/)
   expect(app.html).toMatch(/id="second" class="secondButton_000 override_000 secondary_000"/)
   expect(app.empty.props).not.toHaveProperty('className')
   expect(app.unchanged.props.className).toBe(' kept ')

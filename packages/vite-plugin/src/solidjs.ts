@@ -2,17 +2,19 @@ import { resolveXState, type StateAttributes } from './xstate.js'
 import { resolveXVars, type VariableNames } from './xvars.js'
 import type { JSX } from '@solidjs/web'
 import { normalizeProps } from './react/props.js'
-import type { ClassName } from './types.js'
+import type { ClassName, XVariant } from './types.js'
 
 declare module '@solidjs/web/jsx-runtime' {
   namespace JSX {
     interface HTMLAttributes<T> {
       xState?: import('./xstate.js').XState | null | undefined
+      xVariant?: XVariant
       xClass?: ClassName
       xVars?: Readonly<Record<string, string | number | undefined>> | null
     }
     interface SVGAttributes<T> {
       xState?: import('./xstate.js').XState | null | undefined
+      xVariant?: XVariant
       xClass?: ClassName
       xVars?: Readonly<Record<string, string | number | undefined>> | null
     }
@@ -29,12 +31,12 @@ export function solidProps(sources: readonly (Record<string, any> | (() => Recor
   })
   if (stateAttributes === null && 'xState' in props) resolveXState(props.xState, null)
   const rest = new Proxy(props, {
-    ownKeys: target => Reflect.ownKeys(target).filter(key => !['xClass', 'xVars', 'xState', 'class', 'style'].includes(String(key))),
+    ownKeys: target => Reflect.ownKeys(target).filter(key => !['xClass', 'xVariant', 'xVars', 'xState', 'class', 'style'].includes(String(key))),
     getOwnPropertyDescriptor: (target, key) => Object.getOwnPropertyDescriptor(target, key),
   })
   const bindings = {
     get class() {
-      const resolved = normalizeProps('div', { xClass: props.xClass }) as { className?: string }
+      const resolved = normalizeProps('div', { xClass: props.xClass, xVariant: props.xVariant }) as { className?: string }
       return [props.class, resolved.className] as JSX.HTMLAttributes<HTMLElement>['class']
     },
     get style() {

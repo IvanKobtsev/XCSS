@@ -7,3 +7,6 @@ export type ClassName =
     & { readonly __xcssClassName__?: true })
 
 export type { XState } from "./xstate.js"
+
+/** Variant labels are checked against the connected XCSS module. */
+export type XVariant = string | false | null | undefined | readonly (string | false | null | undefined)[]

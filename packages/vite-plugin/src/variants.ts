@@ -1,16 +1,19 @@
-/** @internal Resolve typed variant leaves before ordinary clsx normalization. */
-export function resolveVariants(value: any, entries: readonly (readonly [string, string])[]): any {
-  if (typeof value === 'string') return entries.find(([input]) => input === value)?.[1] ?? value
-  if (Array.isArray(value)) return value.map(item => resolveVariants(item, entries))
-  if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [resolveVariants(key, entries), item]))
+/** @internal Resolve labels from the connected module before class normalization. */
+export function resolveVariants(value: unknown, entries: readonly (readonly [string, string])[]): any {
+  const leaf = (item: unknown): string | false | null | undefined => {
+    if (item === false || item == null) return item
+    if (typeof item === 'string') {
+      const output = entries.find(([input]) => input === item)?.[1]
+      if (output !== undefined) return output
+    }
+    throw new Error('Invalid xVariant value: ' + String(item))
   }
-  return value
+  return Array.isArray(value) ? value.map(leaf) : leaf(value)
 }
 
 /** @internal Translate only the consumed prop; preserve shared source objects. */
 export function resolveVariantProps(value: any, entries: readonly (readonly [string, string])[]): any {
   const props = { ...value }
-  if (Object.hasOwn(props, 'xClass')) props.xClass = resolveVariants(props.xClass, entries)
+  if (Object.hasOwn(props, 'xVariant')) props.xVariant = resolveVariants(props.xVariant, entries)
   return props
 }

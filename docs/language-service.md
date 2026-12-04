@@ -410,10 +410,14 @@ specificity. Queries retain source offsets and invalidate with TS/XCSS revisions
 Without available project inference, stylesheet compilation and selector tooling
 continue to work without unknown-state diagnostics.
 
+`xVariant` reports invalid values with XC-017. XC-018 rejects `Variants` from
+a non-connected module; XC-012 rejects `Variants` imports without a connection.
+Typed variant values in `xClass` report XC-009 and should move to `xVariant`.
+
 `class_usage` (Rust) and `Compiler.planClassUsage(config, sources)` (native) plan
-typed variant resolution and injected variables from project sources. Sites identify
+connected-module variant resolution and injected variables from project sources. Sites identify
 source ranges and traced class origins; variant-prop sites translate only the
-consumed xClass property. `clearClassUsage()` clears the active plan.
+consumed xVariant property. `clearClassUsage()` clears the active plan.
 
 Variable diagnostics use XC-506 (unavailable variable), XC-507 (root declaration
 in a non-global file), XC-508 (unknown type), XC-509 (conflicting type constraints),

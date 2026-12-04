@@ -33,7 +33,12 @@ it.each([
   ['Bundler', ts.ModuleResolutionKind.Bundler],
 ] as const)('resolves shared class types without framework declarations under %s', (_, resolution) => {
   const program = consumer(`
-    import type { ClassName, XState } from '@cross-css/vite/types';
+    import type { ClassName, XState, XVariant } from '@cross-css/vite/types';
+    const variants: XVariant = ['primary', false, null, undefined] as const;
+    // @ts-expect-error Variants accept only flat arrays.
+    const nestedVariants: XVariant = [['primary']];
+    // @ts-expect-error Object maps are class composition, not variant inputs.
+    const variantMap: XVariant = { primary: true };
     const states: XState = { selected: true, phase: 'draft', hidden: undefined };
     // @ts-expect-error States accept booleans and strings.
     const invalidStates: XState = { selected: 1 };

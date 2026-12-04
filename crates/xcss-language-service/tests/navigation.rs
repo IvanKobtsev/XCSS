@@ -166,7 +166,7 @@ const pendingJsx = <Control variant="" />;"#;
         .set_typescript_file(
             id("closed.ts"),
             1,
-            "import type { Variants } from './a.xcss'; const v: Variants<'Button'> = 'primary';"
+            "import styles, { type Variants } from './a.xcss'; const v: Variants<'Button'> = 'primary';"
                 .into(),
         )
         .unwrap();
@@ -243,5 +243,35 @@ fn stylesheet_completion_uses_module_exports() {
     assert_eq!(
         labels(&snapshot, "a.xcss", at(style, ".;", 1)),
         ["injected", "second"]
+    );
+}
+
+#[test]
+fn xvariant_literals_complete_and_navigate_in_the_connected_module() {
+    let mut service = LanguageService::new();
+    let css = "@variants Button: .primary, .secondary; .primary {} .secondary {} .unrelated {}";
+    service.set_file(id("a.xcss"), 1, css.into()).unwrap();
+    service.set_typescript_project(Some("tsconfig.json".into()));
+    service.set_typescript_file(id("tsconfig.json"), 1, r#"{"compilerOptions":{"strict":true,"jsx":"preserve","module":"esnext","moduleResolution":"bundler"},"files":["app.tsx"]}"#.into()).unwrap();
+    let ts = r#"import styles from './a.xcss'; <div xVariant="primary"/>; <div xVariant={['secondary', '']}/>;"#;
+    service
+        .set_typescript_file(id("app.tsx"), 1, ts.into())
+        .unwrap();
+    let snapshot = service.snapshot();
+    assert_eq!(
+        labels(&snapshot, "app.tsx", at(ts, "primary", 1)),
+        ["primary", "secondary"]
+    );
+    assert_eq!(
+        labels(&snapshot, "app.tsx", at(ts, "''", 1)),
+        ["primary", "secondary"]
+    );
+    let target = snapshot.definition(&id("app.tsx"), at(ts, "primary", 1));
+    assert_eq!(target.len(), 1);
+    assert_eq!(target[0].file, id("a.xcss"));
+    assert!(
+        !snapshot
+            .references(&id("a.xcss"), at(css, ".primary,", 1), false)
+            .is_empty()
     );
 }

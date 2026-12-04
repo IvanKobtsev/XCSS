@@ -219,7 +219,7 @@ const map = { absent: '2px', width: '3px' };
 }
 
 #[test]
-fn xclass_rejects_ambiguous_variant_labels() {
+fn xclass_rejects_variant_labels() {
     let mut host = AnalysisHost::new();
     for file in ["a.xcss", "b.xcss"] {
         host.set_file(
@@ -248,8 +248,7 @@ declare const variant: A<'Button'> | B<'Button'>;
     assert!(
         diagnostics
             .iter()
-            .any(|d| d.code == "XC-009"
-                && d.message.to_string().contains("more than one stylesheet")),
+            .any(|d| d.code == "XC-009" && d.message.to_string().contains("xVariant")),
         "{diagnostics:?}"
     );
 }
@@ -507,6 +506,7 @@ const options: { variant: A<'Size'> } = { variant: 'large' };
             .map(|d| d.message.to_string())
             .collect::<Vec<_>>(),
         [
+            "Variants from 'b.xcss' cannot be used here; the connected XCSS module is 'a.xcss'.",
             "Class 'large' can't be found in 'a.xcss'.",
             "'Other' is not a variant group in 'a.xcss'.",
             "Value is not valid for variant group 'Size' in 'a.xcss'.",
@@ -630,7 +630,7 @@ fn default_imports_establish_one_connection_and_named_imports_do_not() {
     for (source, expected) in [
         (
             "import styles, { type Variants } from './a.xcss'; import type { Variants as Other } from './b.xcss'; import './b.xcss'; <div xVars={{ boxHeight: '20px' }} />",
-            vec![],
+            vec!["XC-018"],
         ),
         (
             "import styles from './a.xcss'; import { default as alias } from '@a'; <div xVars={{ boxHeight: '20px' }} />",

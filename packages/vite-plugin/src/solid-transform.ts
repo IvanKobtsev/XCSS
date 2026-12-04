@@ -18,7 +18,7 @@ export function transformSolid(code: string, id: string, variableNames?: import(
     if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
       ts.isIdentifier(node.tagName) && /^[a-z]/.test(node.tagName.text)) {
       const attrs = node.attributes.properties
-      if (attrs.some(a => ts.isJsxSpreadAttribute(a) || ts.isJsxAttribute(a) && ['xClass', 'xVars', 'xState'].includes(a.name.getText(source)))) {
+      if (attrs.some(a => ts.isJsxSpreadAttribute(a) || ts.isJsxAttribute(a) && ['xClass', 'xVariant', 'xVars', 'xState'].includes(a.name.getText(source)))) {
         const fields = attrs.map(a => {
           if (ts.isJsxSpreadAttribute(a)) return `() => (${textFor(a.expression)})`
           const name = a.name.getText(source)

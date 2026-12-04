@@ -17,9 +17,9 @@ async function fixture(configured: boolean) {
   await writeFile(dto, "export type Status = 'selected' | 'inactive';")
   const source = `@variants Status from '${configured ? '@/dto.ts' : './src/dto.ts'}' as State; .Button { &.selected { color: red; } &.inactive { @not-implemented; } }`
   await writeFile(css, source)
-  const code = `import type { Variants } from './button.xcss';
+  const code = `import styles, { type Variants } from './button.xcss';
 declare global { namespace JSX { interface IntrinsicElements { div: any } } }
-declare const state: Variants<'State'>; export const view = <div xClass={state} />;`
+declare const state: Variants<'State'>; export const view = <div xVariant={state} />;`
   await writeFile(join(root, 'app.tsx'), code)
   if (configured) await writeFile(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: {
     strict: true, module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', paths: { '@/*': ['./src/*'] },

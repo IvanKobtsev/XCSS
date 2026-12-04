@@ -155,6 +155,11 @@ keyframe steps are excluded. Selector expansion shares the 100,000-item generati
 budget and rejects excessive depth or output size with a diagnostic. Sass suffix
 syntax such as `&--modifier` is not supported.
 
+`xVariant` maps declared variant labels from the connected module to scoped
+classes, then merges them after `xClass`. It accepts a label or flat array, with
+`false`, `null`, and `undefined` as no-ops. It never interprets labels as global
+classes. Importing `Variants` requires a connection to that same module.
+
 `xClass` composes ordinary class exports without positional aliases or specificity
 boosts. Moving a class within a tuple does not change CSS or name allocation.
 `GenerateOptions.class_positions` and `positional_class` have been removed.

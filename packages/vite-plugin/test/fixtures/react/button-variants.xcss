@@ -5,3 +5,5 @@
   text-decoration: underline;
   :global(.nested-child) { font-weight: 700; }
 }
+
+.firstButton, .secondButton { color: black; }

@@ -33,9 +33,9 @@ test('external variants preserve exact types and skip missing classes in runtime
   const c = new Compiler()
   c.setFile('button.xcss', 1, source)
   const config = { path: 'tsconfig.json', text: JSON.stringify({ compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve' }, files: ['app.tsx'] }) }
-  const app = { path: 'app.tsx', text: `import type { Variants } from './button.xcss';
+  const app = { path: 'app.tsx', text: `import styles, { type Variants } from './button.xcss';
 declare global { namespace JSX { interface IntrinsicElements { div: any } } }
-const status: Variants<'Status'> = 'missing'; const element = <div xClass={status} />;` }
+const status: Variants<'Status'> = 'selected'; const element = <div xVariant={status} />;` }
   const dto = { path: 'dto.ts', text: "export type ButtonStatus = 'selected' | 'inactive' | 'missing';" }
   const plan = c.planClassUsage(config.path, [config, app, dto])
   assert(!plan.diagnostics.some(d => d.severity === 'error'), JSON.stringify(plan.diagnostics))
@@ -43,6 +43,6 @@ const status: Variants<'Status'> = 'missing'; const element = <div xClass={statu
   const service = new LanguageService()
   service.setFile('button.xcss', 1, source)
   service.setTypescriptProject(config.path)
-  for (const file of [config, dto, { ...app, text: app.text.replace("= 'missing'", "= 'wrong'") }]) service.setTypescriptFile(file.path, 1, file.text)
+  for (const file of [config, dto, { ...app, text: app.text.replace("= 'selected'", "= 'wrong'") }]) service.setTypescriptFile(file.path, 1, file.text)
   assert(service.document('app.tsx').diagnostics.some(d => d.code === 'XC-003'))
 })

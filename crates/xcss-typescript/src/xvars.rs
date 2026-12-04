@@ -10,7 +10,7 @@ use xcss_source::{Diagnostic, FileId, TextRange};
 
 use crate::Project;
 use crate::diagnostics::{
-    contextual_groups, node_range, project_file, string_type, styles_module, stylesheet,
+    contextual_groups, node_range, project_file, styles_module, variants_module,
 };
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -369,14 +369,6 @@ impl Check<'_> {
         if let Some(index) = existing {
             origins.extend(self.sites[index].origins.iter().cloned());
         }
-        let mut labels = BTreeSet::new();
-        if origins
-            .iter()
-            .any(|o| !labels.insert(o.variant_label.clone()))
-        {
-            self.invalid_class(range);
-            return;
-        }
         if let Some(index) = existing {
             self.sites[index].origins = origins;
         } else {
@@ -394,26 +386,9 @@ impl Check<'_> {
         }
         let expression = ast::skip_parentheses(expression);
         let ty = checker.get_type_at_location(expression);
-        if let Some(origins) = self
-            .origins(checker, ty)
-            .filter(|s| s.iter().any(|o| o.variant_label.is_some()))
-        {
-            self.variant_site(self.range(expression), origins);
+        if self.has_variants(checker, ty, 0) {
+            self.invalid_class(self.range(expression));
             return;
-        }
-        if ty
-            .flags()
-            .intersects(TypeFlags::Object | TypeFlags::Intersection)
-        {
-            let number = checker.get_number_type();
-            if let Some(element) = checker.get_index_type_of_type(ty, number)
-                && let Some(origins) = self
-                    .origins(checker, element)
-                    .filter(|s| s.iter().any(|o| o.variant_label.is_some()))
-            {
-                self.variant_site(self.range(expression), origins);
-                return;
-            }
         }
         match expression.kind() {
             Kind::ArrayLiteralExpression => {
@@ -465,34 +440,206 @@ impl Check<'_> {
         }
     }
 
-    fn variant_types(
-        &self,
-        checker: &mut Checker,
-        ty: P<Type>,
-        depth: usize,
-    ) -> BTreeSet<ClassOrigin> {
+    fn has_variants(&self, checker: &mut Checker, ty: P<Type>, depth: usize) -> bool {
         if depth > 32 {
-            return BTreeSet::new();
+            return false;
         }
-        if let Some(origins) = self.origins(checker, ty) {
-            return origins
-                .into_iter()
-                .filter(|o| o.variant_label.is_some())
-                .collect();
-        }
-        let mut origins = BTreeSet::new();
-        for &alternative in alternatives(&ty) {
-            if alternative
-                .flags()
-                .intersects(TypeFlags::Object | TypeFlags::Intersection)
+        let ty = constraint(checker, ty);
+        for &member in alternatives(&ty) {
+            if !contextual_groups(checker, self.snapshot, member).is_empty() {
+                return true;
+            }
+            if checker.is_array_type_exported(member)
+                || tsrs_checker::is_tuple_type_exported(member)
             {
                 let number = checker.get_number_type();
-                if let Some(element) = checker.get_index_type_of_type(alternative, number) {
-                    origins.extend(self.variant_types(checker, element, depth + 1));
+                if let Some(element) = checker.get_index_type_of_type(member, number)
+                    && self.has_variants(checker, element, depth + 1)
+                {
+                    return true;
                 }
             }
         }
+        false
+    }
+
+    fn variant_module(&mut self, module: FileId, range: TextRange) {
+        if self.ambiguous {
+            return;
+        }
+        match &self.owner {
+            None => self.state_error(
+                "XC-012",
+                range,
+                "Variants requires a default-imported XCSS module.",
+            ),
+            Some(owner) if *owner != module => self.state_error(
+                "XC-018",
+                range,
+                format!(
+                    "Variants from '{}' cannot be used here; the connected XCSS module is '{}'.",
+                    module.0, owner.0
+                ),
+            ),
+            _ => {}
+        }
+    }
+
+    fn variant_input(
+        &mut self,
+        checker: &mut Checker,
+        ty: P<Type>,
+        range: TextRange,
+        array: bool,
+    ) -> BTreeSet<ClassOrigin> {
+        let mut origins = BTreeSet::new();
+        let ty = constraint(checker, ty);
+        for &member in alternatives(&ty) {
+            if member
+                .flags()
+                .intersects(TypeFlags::Nullable | TypeFlags::Never)
+            {
+                continue;
+            }
+            if member.flags().intersects(TypeFlags::BooleanLiteral)
+                && matches!(
+                    member.as_literal_type().value(),
+                    Some(LiteralValue::Boolean(false))
+                )
+            {
+                continue;
+            }
+            let groups = contextual_groups(checker, self.snapshot, member);
+            if !groups.is_empty() {
+                for (module, group) in groups {
+                    if self.owner.as_ref() != Some(&module) {
+                        self.variant_module(module, range);
+                        continue;
+                    }
+                    if let Some(interface) = self.snapshot.module_interface(&module) {
+                        if interface.unresolved_variants.contains(group) {
+                            self.state_error("XC-017", range, "xVariant requires a resolved variant group with statically known labels.");
+                            continue;
+                        }
+                        for label in interface
+                            .variants
+                            .get(group)
+                            .into_iter()
+                            .flatten()
+                            .filter(|label| interface.classes.contains(*label))
+                        {
+                            origins.insert(ClassOrigin {
+                                module: module.clone(),
+                                class: label.clone(),
+                                variant_label: Some(label.clone()),
+                            });
+                        }
+                    }
+                }
+                continue;
+            }
+            if member.flags().intersects(TypeFlags::StringLiteral)
+                && checker
+                    .get_property_of_type(member, "__xcssClassExport__")
+                    .is_none()
+                && let Some(LiteralValue::String(label)) = member.as_literal_type().value()
+            {
+                let owner = self.owner.as_ref().unwrap();
+                if self.snapshot.module_interface(owner).is_some_and(|i| {
+                    i.variants
+                        .values()
+                        .any(|labels| labels.iter().any(|v| v == label))
+                }) {
+                    origins.insert(ClassOrigin {
+                        module: owner.clone(),
+                        class: label.into(),
+                        variant_label: Some(label.into()),
+                    });
+                } else {
+                    self.state_error(
+                        "XC-017",
+                        range,
+                        format!("Unknown xVariant label '{label}' in the connected XCSS module."),
+                    );
+                }
+                continue;
+            }
+            if array
+                && (checker.is_array_type_exported(member)
+                    || tsrs_checker::is_tuple_type_exported(member))
+            {
+                let number = checker.get_number_type();
+                if let Some(element) = checker.get_index_type_of_type(member, number) {
+                    origins.extend(self.variant_input(checker, element, range, false));
+                    continue;
+                }
+            }
+            self.state_error("XC-017", range, "xVariant requires statically known variant labels or a flat array of labels; false, null and undefined are allowed.");
+        }
         origins
+    }
+
+    fn variant_prop(
+        &mut self,
+        checker: &mut Checker,
+        ty: P<Type>,
+        range: TextRange,
+        props: bool,
+        expression: Option<P<Node>>,
+    ) {
+        if self.owner.is_none() {
+            if !self.ambiguous {
+                self.state_error(
+                    "XC-012",
+                    range,
+                    "xVariant requires a default-imported XCSS module.",
+                );
+            }
+            return;
+        }
+        let expression = expression.map(ast::skip_parentheses);
+        let origins = if let Some(literal) = expression.filter(|e| ast::is_string_literal_like(*e))
+        {
+            let label = literal.text();
+            let owner = self.owner.as_ref().unwrap();
+            if self.snapshot.module_interface(owner).is_some_and(|i| {
+                i.variants
+                    .values()
+                    .any(|labels| labels.iter().any(|v| v == label))
+            }) {
+                BTreeSet::from([ClassOrigin {
+                    module: owner.clone(),
+                    class: label.into(),
+                    variant_label: Some(label.into()),
+                }])
+            } else {
+                self.state_error(
+                    "XC-017",
+                    range,
+                    format!("Unknown xVariant label '{label}' in the connected XCSS module."),
+                );
+                BTreeSet::new()
+            }
+        } else if let Some(array) = expression.filter(|e| e.kind() == Kind::ArrayLiteralExpression)
+        {
+            let mut origins = BTreeSet::new();
+            for &item in array.as_array_literal_expression().elements().nodes() {
+                let (item, spread) = if item.kind() == Kind::SpreadElement {
+                    (item.as_spread_element().expression(), true)
+                } else {
+                    (item, false)
+                };
+                let ty = checker.get_type_at_location(item);
+                origins.extend(self.variant_input(checker, ty, self.range(item), spread));
+            }
+            origins
+        } else {
+            self.variant_input(checker, ty, range, true)
+        };
+        self.variant_site(range, origins);
+        if props && let Some(site) = self.sites.iter_mut().find(|s| s.range == range) {
+            site.props = true;
+        }
     }
 
     fn visit(
@@ -501,6 +648,21 @@ impl Check<'_> {
         node: P<Node>,
         javascript: Option<&AnalysisSnapshot>,
     ) {
+        let reference = match node.kind() {
+            Kind::ImportSpecifier => Some(node.as_import_specifier().name()),
+            Kind::TypeReference
+                if node.as_type_reference_node().type_name().kind() == Kind::QualifiedName =>
+            {
+                Some(node.as_type_reference_node().type_name())
+            }
+            Kind::ImportType => node.as_import_type_node().qualifier(),
+            _ => None,
+        };
+        if let Some(reference) = reference
+            && let Some(module) = variants_module(checker, self.snapshot, reference)
+        {
+            self.variant_module(module, self.range(reference));
+        }
         if javascript.is_some() {
             let access = match node.kind() {
                 Kind::PropertyAccessExpression => {
@@ -542,6 +704,7 @@ impl Check<'_> {
             self.attributes(checker, attributes, "xVars");
             self.attributes(checker, attributes, "xState");
             self.attributes(checker, attributes, "xClass");
+            self.attributes(checker, attributes, "xVariant");
         }
         node.for_each_child(&mut |child| {
             self.visit(checker, child, javascript);
@@ -563,6 +726,26 @@ impl Check<'_> {
                     {
                         let ty = checker.get_type_at_location(expression);
                         self.value(checker, name, ty, self.range(expression), Some(expression));
+                    } else if name == "xVariant" {
+                        if let Some(literal) = attribute
+                            .initializer()
+                            .filter(|n| ast::is_string_literal_like(*n))
+                        {
+                            let ty = checker.get_type_at_location(literal);
+                            self.variant_prop(
+                                checker,
+                                ty,
+                                self.range(literal),
+                                false,
+                                Some(literal),
+                            );
+                        } else {
+                            self.state_error(
+                                "XC-017",
+                                self.range(node),
+                                "xVariant requires a variant label or flat array.",
+                            );
+                        }
                     } else if name == "xState" {
                         self.state_error(
                             "XC-013",
@@ -588,12 +771,33 @@ impl Check<'_> {
                         let range = self.range(expression);
                         let (ty, range) = self.property_value(checker, prop, range);
                         if name == "xClass" {
-                            let origins = self.variant_types(checker, ty, 0);
-                            let range = self.range(expression);
-                            self.variant_site(range, origins);
-                            if let Some(site) = self.sites.iter_mut().find(|s| s.range == range) {
-                                site.props = true;
+                            if self.has_variants(checker, ty, 0) {
+                                self.invalid_class(self.range(expression));
                             }
+                            continue;
+                        }
+                        if name == "xVariant" {
+                            let initializer = prop
+                                .declarations()
+                                .first()
+                                .copied()
+                                .filter(|d| {
+                                    d.kind() == Kind::PropertyAssignment
+                                        && ast::get_source_file_of_node(*d) == Some(self.file)
+                                })
+                                .map(|d| d.as_property_assignment().initializer())
+                                .filter(|n| {
+                                    let r = self.range(*n);
+                                    let outer = self.range(expression);
+                                    r.start >= outer.start && r.end <= outer.end
+                                });
+                            self.variant_prop(
+                                checker,
+                                ty,
+                                self.range(expression),
+                                true,
+                                initializer,
+                            );
                             continue;
                         }
                         let expression = prop
@@ -636,74 +840,15 @@ impl Check<'_> {
                 return;
             }
             self.map_properties(checker, ty, range);
+        } else if name == "xVariant" {
+            self.variant_prop(checker, ty, range, false, expression);
         } else {
             if let Some(expression) = expression {
                 self.variant_value(checker, expression, 0);
-            } else if let Some(origins) = self.origins(checker, ty) {
-                self.variant_site(range, origins);
+            } else if self.has_variants(checker, ty, 0) {
+                self.invalid_class(range);
             }
         }
-    }
-
-    fn origins(&self, checker: &mut Checker, ty: P<Type>) -> Option<BTreeSet<ClassOrigin>> {
-        let ty = constraint(checker, ty);
-        let mut result = BTreeSet::new();
-        for &ty in alternatives(&ty) {
-            if ty
-                .flags()
-                .intersects(TypeFlags::Nullable | TypeFlags::Never | TypeFlags::BooleanLike)
-            {
-                continue;
-            }
-            let groups = contextual_groups(checker, self.snapshot, ty);
-            if !groups.is_empty() {
-                for (module, group) in groups {
-                    for class in self
-                        .snapshot
-                        .module_interface(&module)?
-                        .variants
-                        .get(group)?
-                    {
-                        if !self
-                            .snapshot
-                            .module_interface(&module)?
-                            .classes
-                            .contains(class)
-                        {
-                            continue;
-                        }
-                        result.insert(ClassOrigin {
-                            module: module.clone(),
-                            class: class.clone(),
-                            variant_label: Some(class.clone()),
-                        });
-                    }
-                }
-                continue;
-            }
-            let marker = checker.get_property_of_type(ty, "__xcssClassExport__")?;
-            let mut found = false;
-            for &decl in marker.declarations() {
-                if decl.kind() == Kind::PropertySignature
-                    && let Some(module) = stylesheet(self.snapshot, decl)
-                    && let Some(class) = decl
-                        .as_property_signature_declaration()
-                        .type_()
-                        .and_then(string_type)
-                {
-                    found = true;
-                    result.insert(ClassOrigin {
-                        module,
-                        class: class.into(),
-                        variant_label: None,
-                    });
-                }
-            }
-            if !found {
-                return None;
-            }
-        }
-        Some(result)
     }
 
     fn map_properties(&mut self, checker: &mut Checker, ty: P<Type>, range: TextRange) {
@@ -828,9 +973,9 @@ impl Check<'_> {
             self.id,
             range,
             xcss_source::diagnostic_message![
-                "An ",
+                "Typed variants are no longer supported in ",
                 xcss_source::DiagnosticPart::code("xClass"),
-                " variant label refers to more than one stylesheet in this expression."
+                "; pass them to xVariant instead."
             ],
         ));
     }

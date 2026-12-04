@@ -1,3 +1,4 @@
+import ts from 'typescript'
 import { readFile, readdir, stat } from 'node:fs/promises'
 import { basename, dirname, join, posix, relative, resolve as resolvePath } from 'node:path'
 import { Compiler, inspect } from '@cross-css/native'
@@ -157,7 +158,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       for (const warning of classPlan?.diagnostics.filter(item => item.severity === 'warning' && item.moduleId === file) ?? []) {
         this.warn({ message: warning.message, id, loc: { file: id, line: warning.line, column: warning.column - 1 } })
       }
-      const diagnostic = classPlan?.diagnostics.find(item => ['XC-001', 'XC-002', 'XC-003', 'XC-007', 'XC-008', 'XC-009', 'XC-011', 'XC-012', 'XC-013', 'XC-014', 'XC-015', 'XC-016'].includes(item.code) && item.moduleId === file)
+      const diagnostic = classPlan?.diagnostics.find(item => ['XC-001', 'XC-002', 'XC-003', 'XC-007', 'XC-008', 'XC-009', 'XC-011', 'XC-012', 'XC-013', 'XC-014', 'XC-015', 'XC-016', 'XC-017', 'XC-018'].includes(item.code) && item.moduleId === file)
       if (diagnostic) this.error({ message: diagnostic.message, id, loc: { file: id, line: diagnostic.line, column: diagnostic.column - 1 } })
       let owner = classPlan?.connections[file]
       if (!owner) {
@@ -170,6 +171,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
         owner = owners.values().next().value
       }
       if (!owner && hasIntrinsicXVars(code, id)) this.error('xVars requires a default-imported XCSS module.')
+      if (hasIntrinsicXVars(code, id, 'xVariant') && !classPlan?.connections[file]) this.error('xVariant requires a connected XCSS module and inclusion in the configured TypeScript project.')
       if (!owner && hasIntrinsicXVars(code, id, 'xState')) this.error('xState requires a default-imported XCSS module.')
       let stateAttributes: Record<string, string> | null = null
       let variableNames: Record<string, string> | null = null
@@ -185,6 +187,13 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
         const prelude = globalImport()
         return prelude ? { code: prelude + (transformed?.code ?? code), map: null } : transformed
       }
+      const literalStarts = new Set<number>()
+      const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+      function literals(node: ts.Node) {
+        if (ts.isJsxAttribute(node) && node.name.getText(source) === 'xVariant' && node.initializer && ts.isStringLiteral(node.initializer)) literalStarts.add(node.initializer.getStart(source))
+        ts.forEachChild(node, literals)
+      }
+      literals(source)
       const imports = new Set<string>()
       const modules = new Map<string, NativeArtifact>()
       let variants = '__xcssResolveVariants'
@@ -214,7 +223,8 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
         let result = code.slice(start, end)
         for (const edit of outer.sort((a,b) => b.start - a.start)) {
           const value = render(edit.start, edit.end, edit)
-          const replacement = (edit.props ? variantProps : variants) + '(' + value + ', ' + JSON.stringify(edit.entries) + ')'
+          const call = (edit.props ? variantProps : variants) + '(' + value + ', ' + JSON.stringify(edit.entries) + ')'
+          const replacement = literalStarts.has(edit.start) ? '{' + call + '}' : call
           result = result.slice(0, edit.start - start) + replacement + result.slice(edit.end - start)
         }
         return result

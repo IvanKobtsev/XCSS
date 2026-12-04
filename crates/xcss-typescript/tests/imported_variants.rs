@@ -64,7 +64,7 @@ fn resolves_unions_enums_aliases_and_reexports() {
             ("src/barrel.ts", "export { type Status } from './dto';"),
             (
                 "app.ts",
-                "import type { Variants } from './src/button.xcss'; const good: Variants<'State'> = 'selected'; const bad: Variants<'State'> = 'wrong';",
+                "import styles, { type Variants } from './src/button.xcss'; const good: Variants<'State'> = 'selected'; const bad: Variants<'State'> = 'wrong';",
             ),
         ]);
         let resolutions = resolve_variants(&project, &host.snapshot());
@@ -113,7 +113,7 @@ fn unresolved_contracts_warn_and_remain_permissive() {
             ),
             (
                 "app.ts",
-                "import type { Variants } from './a.xcss'; const v: Variants<'Status'> = 'anything';",
+                "import styles, { type Variants } from './a.xcss'; const v: Variants<'Status'> = 'anything';",
             ),
         ]);
         if let Some(text) = declaration {

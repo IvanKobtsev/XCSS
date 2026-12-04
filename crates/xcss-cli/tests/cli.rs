@@ -73,7 +73,7 @@ fn imported_variants_warn_without_failing_and_placeholders_are_explicit() {
     fs::write(root.join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"module":"esnext","moduleResolution":"bundler","paths":{"@/*":["./*"]}},"files":["app.ts"]}"#).unwrap();
     fs::write(
         root.join("app.ts"),
-        "import type { Variants } from './a.xcss'; const status: Variants<'State'> = 'wrong';",
+        "import styles, { type Variants } from './a.xcss'; const status: Variants<'State'> = 'wrong';",
     )
     .unwrap();
     fs::write(
@@ -86,7 +86,7 @@ fn imported_variants_warn_without_failing_and_placeholders_are_explicit() {
     assert!(String::from_utf8_lossy(&bad.stderr).contains("XC-003"));
     fs::write(
         root.join("app.ts"),
-        "import type { Variants } from './a.xcss'; const status: Variants<'State'> = 'inactive';",
+        "import styles, { type Variants } from './a.xcss'; const status: Variants<'State'> = 'inactive';",
     )
     .unwrap();
     let good = run(&["check"]);
