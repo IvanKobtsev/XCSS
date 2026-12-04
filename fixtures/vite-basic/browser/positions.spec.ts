@@ -62,7 +62,7 @@ test('flattened parent lists keep independent specificity and declaration order'
   await expect(page.locator('#ordered')).toHaveCSS('color', 'rgb(0, 128, 0)')
 })
 
-test('xClass order does not change cross-module specificity', async ({ page }) => {
+test('xVariant overrides base styles while preserving component cascade layers', async ({ page }) => {
   const root = fileURLToPath(new URL('../../../packages/vite-plugin/test/fixtures/react/', import.meta.url))
   const result = await build({
     root,
