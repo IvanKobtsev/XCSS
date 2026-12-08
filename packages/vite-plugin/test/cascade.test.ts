@@ -63,6 +63,7 @@ it('shares the ordering sheet between separate lazy CSS chunks', async () => {
   const entry = outputs.find(o => o.type === 'chunk' && o.isEntry)
   expect(entry?.type === 'chunk' ? entry.code : '').toContain(order[0].file)
 }, compilerTimeout)
+// Initial planning, cycle detection, and recovery each analyze the TS project.
 it('replans dev CSS after TSX changes and rejects cycles', async () => {
   const root = await fixture()
   const server = await createServer({ root, configFile: false, logLevel: 'silent', plugins: [xcss()], server: { middlewareMode: true } })
@@ -88,7 +89,7 @@ it('replans dev CSS after TSX changes and rejects cycles', async () => {
     const updatedLayers = await server.pluginContainer.load(layerId)
     expect(typeof updatedLayers === 'string' ? updatedLayers : updatedLayers?.code).toBe('@layer layer-0;\n')
   } finally { await server.close() }
-}, compilerTimeout)
+}, 3 * compilerTimeout)
 
 it('resolves typed component passes through path aliases and barrel exports', async () => {
   const root = await fixture()
