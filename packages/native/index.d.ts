@@ -1,4 +1,11 @@
 // Generated from napi-rs binding metadata. Do not edit by hand.
+export interface NamingConventions {
+constants?: 'camelCase' | 'kebab-case'
+classes?: 'camelCase' | 'kebab-case'
+states?: 'camelCase' | 'kebab-case'
+variantGroups?: 'camelCase' | 'kebab-case'
+}
+
 export interface EditorPosition {
 line: number
 character: number
@@ -214,6 +221,7 @@ classes: Record<string, string>
 customProperties: Record<string, string>
 cssVars: Record<string, string>
 stateAttributes: Record<string, string>
+stateConvention: 'camelCase' | 'kebab-case'
 stylesheetDependencies: Array<string>
 nativeImports: Array<string>
 sourceDependencies: Array<string>
@@ -309,6 +317,7 @@ export declare class LanguageService {
  cssDeclarations(uri: string): CssDeclarations
  constructor()
  setSuffixLength(length: number): void
+ setNamingConventions(options: NamingConventions): void
  setTypescriptProject(config?: string | undefined | null): void
  typescriptProjectWarning(): string | null
  setTypescriptFile(path: string, revision: number, source: string): void

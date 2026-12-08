@@ -200,3 +200,15 @@ preserved byte-for-byte. There is no CLI formatting command in this release.
 injected variables from project sources. Sites identify source ranges and traced
 class origins; variant-prop sites translate only the consumed xClass property.
 `clearClassUsage()` clears the active plan.
+
+## Naming conventions
+
+Root `xcss.config.json` accepts `namingConventions` with independent `constants`,
+`classes`, `states`, and `variantGroups` fields. Each defaults to `"camelCase"`
+(also allowing PascalCase) or can be set to `"kebab-case"`. Mismatches are errors
+(XC-221). Global classes are exempt. State selectors follow the chosen convention;
+JavaScript constant keys keep their existing camelCase conversion.
+
+`LanguageService.setNamingConventions(options)` replaces the settings; omitted
+fields reset to camelCase. Compiler artifacts expose `stateConvention` alongside
+`stateAttributes` so consumers can use the same JSX-to-selector mapping.

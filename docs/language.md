@@ -1,10 +1,50 @@
 # XCSS language engine
 
+## Naming conventions
+
+Configure each category independently in root `xcss.config.json`:
+
+```json
+{
+  "namingConventions": {
+    "constants": "camelCase",
+    "classes": "camelCase",
+    "states": "camelCase",
+    "variantGroups": "camelCase"
+  }
+}
+```
+
+Each setting defaults to `"camelCase"` and also accepts `"kebab-case"`.
+The camelCase option permits PascalCase too, so `.buttonLabel` and
+`.ButtonRoot` can coexist. It accepts an ASCII letter followed by ASCII
+letters or digits. Kebab-case starts with a lowercase ASCII letter and permits
+lowercase letters, digits, and single hyphens between nonempty segments.
+Underscores and non-ASCII names do not satisfy either convention. CSS escapes
+are checked using their decoded names.
+
+XC-221 reports convention mismatches as errors. Constants are checked without
+`$`, including nested and exported declarations; callable parameters are exempt.
+Class validation covers local selectors, including unused callable bodies;
+`:global` classes and classes in `*.global.xcss` are exempt. Variant groups
+use their effective name, including an alias when supplied. An imported
+TypeScript name itself is unaffected when an alias is present.
+
+State conventions control XCSS selector spelling: JSX `isSelected` maps to
+`$:isSelected` by default, or `$:is-selected` with `"states": "kebab-case"`.
+For string states, only the key before `--` is checked; values retain their
+spelling. JSX keys receive no additional naming validation. JavaScript constant
+exports retain their existing conversion: `$header-height` still exports as
+`xConstants.headerHeight`. Class exports preserve authored spelling.
+
+Missing options default independently. Invalid values, non-object settings, and
+unknown keys inside `namingConventions` are configuration errors.
+
 ## Custom element states
 
 Use `xState` on an intrinsic JSX element to supply component state to its
-default-imported XCSS module. Boolean keys become selectors directly, with
-camelCase converted to kebab-case. String states use `<key>--<value>`:
+default-imported XCSS module. Boolean keys become selectors using the configured
+state convention (camelCase/PascalCase by default). String states use `<key>--<value>`:
 
 ```tsx
 import styles from './Button.xcss';
@@ -35,7 +75,7 @@ keys are errors. Inline literal maps preserve string literals; previously widene
 variables need a literal annotation or `as const`. String values retain their
 case and spelling; escape them as CSS identifiers where necessary.
 
-`isSelected` defines `$:is-selected`; `selected` defines `$:selected`. String
+`isSelected` defines `$:isSelected` by default (`$:is-selected` with kebab-case); `selected` defines `$:selected`. String
 states always include the key: `phase: 'draft'` and `status: 'draft'` define
 different selectors. A boolean `draft` is independent of both. Repeated compatible
 uses of a key contribute states across all files connected to the same module.
@@ -593,8 +633,8 @@ Imported bindings and nested constants are not re-exported.
 Use `@export` to expose a top-level constant through `xConstants` in TS/TSX:
 
 ```xcss
-@export $header-height: length = 20px;
-$private-color = #123;
+@export $headerHeight: length = 20px;
+$privateColor = #123;
 ```
 
 ```tsx

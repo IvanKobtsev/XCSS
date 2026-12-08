@@ -80,3 +80,62 @@ fn custom_states_complete_navigate_and_invalidate() {
             .is_empty()
     );
 }
+
+#[test]
+fn state_conventions_refresh_completions_navigation_and_errors() {
+    use xcss_source::{NamingConvention, NamingConventions};
+    let file = FileId("a.xcss".into());
+    let ts_file = FileId("app.tsx".into());
+    let css = ".Root { $:isSelected {} $:loadPhase--in-progress {} $:is-selected {} }";
+    let ts = "import styles from './a.xcss'; declare global { namespace JSX { interface IntrinsicElements { div: any } } } <div xState={{ isSelected: true, loadPhase: 'in-progress' }} />;";
+    let mut service = LanguageService::new();
+    service.set_file(file.clone(), 1, css.into()).unwrap();
+    service.set_typescript_project(Some("tsconfig.json".into()));
+    service.set_typescript_file(FileId("tsconfig.json".into()), 1,
+        r#"{"compilerOptions":{"strict":true,"jsx":"preserve","module":"esnext","moduleResolution":"bundler"},"files":["app.tsx"]}"#.into()).unwrap();
+    service
+        .set_typescript_file(ts_file.clone(), 1, ts.into())
+        .unwrap();
+    let original = service.snapshot();
+    assert_eq!(
+        original.definition(&file, at(css, "$:isSelected"))[0].file,
+        ts_file
+    );
+    assert!(
+        original
+            .completion(&file, at(css, "isSelected"))
+            .iter()
+            .any(|c| c.label == "loadPhase--in-progress")
+    );
+    assert!(
+        original
+            .diagnostics(&file)
+            .iter()
+            .any(|d| d.code == "XC-221")
+    );
+    service.set_naming_conventions(NamingConventions {
+        states: NamingConvention::KebabCase,
+        ..Default::default()
+    });
+    let updated = service.snapshot();
+    assert_eq!(
+        updated.definition(&file, at(css, "$:is-selected"))[0].file,
+        ts_file
+    );
+    assert!(
+        updated
+            .completion(&file, at(css, "is-selected"))
+            .iter()
+            .any(|c| c.label == "load-phase--in-progress")
+    );
+    assert!(
+        updated
+            .definition(&file, at(css, "$:isSelected"))
+            .is_empty()
+    );
+    assert!(
+        !original
+            .definition(&file, at(css, "$:isSelected"))
+            .is_empty()
+    );
+}

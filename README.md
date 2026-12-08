@@ -119,6 +119,12 @@ Create `xcss.config.json` in the project root with shared settings:
 { "suffixLength": 3, "tsconfig": "./tsconfig.app.json" }
 ```
 
+Naming conventions default to camelCase (also accepting PascalCase). Configure
+`namingConventions` with independent `constants`, `classes`, `states`, and
+`variantGroups` settings, each accepting `"camelCase"` or `"kebab-case"`. Mismatches
+are errors (XC-221); global classes are exempt. See [naming conventions](docs/language.md#naming-conventions)
+for state spelling and constant export behavior.
+
 Scoped names use deterministic per-name base-36 counters (`button_000`). Adding or
 removing definitions can renumber names, so rebuild CSS and its consumers together.
 
@@ -198,7 +204,7 @@ non-null assertions are needed. `xcss check` verifies each alias and value.
 
 Use `xState={{ selected, phase }}` for custom element states. In the connected
 stylesheet, `$:selected` matches a true boolean and `$:phase--draft` matches
-`phase === 'draft'`. Keys such as `isSelected` become `$:is-selected`. States
+`phase === 'draft'`. Keys such as `isSelected` become `$:isSelected` by default. States
 use module-scoped data attributes and work in React and Solid, including spreads.
 Values may be booleans or finite string unions; nullish values are inactive.
 See [custom element states](docs/language.md#custom-element-states) for syntax,
@@ -255,8 +261,8 @@ descendants. Redeclaration and shadowing are errors. Values are substituted into
 CSS; runtime expressions such as `var()` remain dynamic:
 
 ```xcss
-$header-height = 56px;
-$height: length = $header-height + --my-height / 2;
+$headerHeight = 56px;
+$height: length = $headerHeight + --my-height / 2;
 $gradient = linear-gradient(to right, #000 --start, #fff (--end + --offset));
 
 .header {
@@ -275,7 +281,7 @@ are implicitly available across XCSS; nested constants remain lexical.
 Mark a top-level constant with `@export` to expose it to TS/TSX:
 
 ```xcss
-@export $header-height = 20px;
+@export $headerHeight = 20px;
 ```
 
 ```tsx

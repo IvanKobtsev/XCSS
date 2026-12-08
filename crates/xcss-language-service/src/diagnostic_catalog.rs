@@ -69,6 +69,11 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("binding.injection-cycle", "XC-209", "Injection cycle"),
     ("binding.missing-export", "XC-210", "Missing export"),
     (
+        "binding.naming-convention",
+        "XC-221",
+        "Invalid naming convention",
+    ),
+    (
         "binding.parameter-scope",
         "XC-211",
         "Invalid parameter scope",

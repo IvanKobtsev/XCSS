@@ -38,6 +38,8 @@ pub struct NativeArtifact {
     pub css_vars: StringMap,
     #[napi(ts_type = "Record<string, string>")]
     pub state_attributes: StringMap,
+    #[napi(ts_type = "'camelCase' | 'kebab-case'")]
+    pub state_convention: String,
     pub stylesheet_dependencies: Vec<String>,
     pub native_imports: Vec<String>,
     pub source_dependencies: Vec<String>,
@@ -182,6 +184,7 @@ impl Compiler {
         self.root = std::path::PathBuf::from(root);
         let project =
             xcss_resolver::ProjectConfig::load(&self.root).map_err(napi::Error::from_reason)?;
+        self.host.set_naming_conventions(project.naming_conventions);
         self.host
             .set_suffix_length(project.suffix_length)
             .map_err(napi::Error::from_reason)?;
@@ -636,6 +639,11 @@ fn convert_compilation(
                     custom_properties: StringMap(m.custom_properties),
                     css_vars: StringMap(m.css_vars),
                     state_attributes: StringMap(m.state_attributes),
+                    state_convention: match snapshot.naming_conventions().states {
+                        xcss_core::NamingConvention::CamelCase => "camelCase",
+                        xcss_core::NamingConvention::KebabCase => "kebab-case",
+                    }
+                    .into(),
                     stylesheet_dependencies: m
                         .stylesheet_dependencies
                         .into_iter()

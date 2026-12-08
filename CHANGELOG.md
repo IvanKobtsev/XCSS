@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking: add independent `namingConventions` for constants, local classes, custom states, and variant groups in `xcss.config.json`. Each defaults to `"camelCase"` (also accepting PascalCase) and accepts `"kebab-case"`; mismatches are errors (XC-221). State selectors now preserve camelCase by default; set `states` to `"kebab-case"` for the previous mapping. JavaScript constant export keys retain their existing conversion. Language-service API v10 adds `setNamingConventions`.
+
 - Breaking: injections, utils, functions, and constants in regular XCSS modules require explicit imports for cross-module access. Top-level definitions in `*.global.xcss` remain implicitly available. Add constant named imports and namespace values such as `theme.$gap`.
 - Add `@export $name = value;` and the named TS/TSX `xConstants` dictionary with camel-cased, readonly string properties. Constants-only imports load values without loading module CSS or creating a default-export connection. The marker is not required for XCSS imports.
 - Add suppressible XC-520 warnings for marked constants without TS/TSX value usage, plus constant navigation, completion, hover, references, and `renameConstant` edits across XCSS and TypeScript.

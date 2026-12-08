@@ -9,7 +9,10 @@ pub use xcss_codegen::{
     GeneratedUtilityRule, generate, generate_constants, generate_globals, merge_utilities,
     project_names,
 };
-pub use xcss_source::{Diagnostic, FileId, Location, Severity, SourceFile, TextRange};
+pub use xcss_source::{
+    Diagnostic, FileId, Location, NamingConvention, NamingConventions, Severity, SourceFile,
+    TextRange,
+};
 
 #[derive(Clone, Debug)]
 pub struct ProjectFile<'a> {

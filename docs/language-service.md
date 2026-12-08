@@ -1,5 +1,15 @@
 # Language service
 
+## Naming conventions (API v10)
+
+`LanguageService.setNamingConventions({ constants, classes, states, variantGroups })`
+replaces the conventions, defaulting omitted fields to `"camelCase"` (which also
+allows PascalCase). Each field also accepts `"kebab-case"`. Rust hosts use
+`set_naming_conventions(NamingConventions)`. Changes refresh diagnostics, state
+completion and navigation without source edits. CLI and compiler hosts read these
+settings from root `xcss.config.json`. XC-221 reports naming mismatches as errors.
+See [naming conventions](language.md#naming-conventions) for the full rules.
+
 ## Constants across modules and TypeScript
 
 Callable and constant completion follows local bindings, explicit imports, then

@@ -9,6 +9,8 @@ use xcss_syntax::ast::{Value, ValueKind, decode_identifier};
 use xcss_syntax::{Node, NodeKind, ParseResult, TokenKind};
 
 mod collect;
+mod conventions;
+pub use xcss_source::{NamingConvention, NamingConventions};
 mod completion;
 mod constants;
 mod facts;
@@ -32,6 +34,7 @@ pub use variants::{
 
 #[derive(Default)]
 struct Database {
+    naming_conventions: NamingConventions,
     names: xcss_source::Names,
     generation: u64,
     files: BTreeMap<FileId, Arc<ParseResult>>,
@@ -280,9 +283,11 @@ fn analyze(
     files: BTreeMap<FileId, Arc<ParseResult>>,
     resolutions: &BTreeMap<(FileId, String), Option<FileId>>,
     suffix_length: usize,
+    naming_conventions: NamingConventions,
     external_variants: &VariantResolutions,
 ) -> Database {
     let mut db = Database {
+        naming_conventions,
         generation,
         files,
         resolutions: resolutions.clone(),
@@ -592,6 +597,7 @@ fn analyze(
             }
         }
     }
+    conventions::validate(&mut db);
     variables::analyze(&mut db);
     variants::analyze(&mut db);
     for i in 0..db.expressions.len() {

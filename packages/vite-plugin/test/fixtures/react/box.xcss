@@ -6,7 +6,7 @@
 
 .box {
   width: --provided-width;
-  $:selected { color: red; }
+  $:isSelected { color: red; }
   $:phase--draft { opacity: .8; }
 }
 .override { color: green; }

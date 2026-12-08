@@ -279,3 +279,11 @@ passed through for forwarding to intrinsic elements.
 
 The package root no longer exports a Vite plugin. React applications should
 import their plugin from @cross-css/vite/react-plugin.
+
+## Naming conventions
+
+Root `xcss.config.json` accepts `namingConventions` with independent `constants`,
+`classes`, `states`, and `variantGroups` fields. Each defaults to `"camelCase"`
+(also allowing PascalCase) or can be set to `"kebab-case"`. Mismatches are errors
+(XC-221). Global classes are exempt. State selectors follow the chosen convention;
+JavaScript constant keys keep their existing camelCase conversion.

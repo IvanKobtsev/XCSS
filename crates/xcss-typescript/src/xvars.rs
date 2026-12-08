@@ -266,14 +266,20 @@ impl Check<'_> {
                     }
                     if member.flags().intersects(TypeFlags::BooleanLike) {
                         boolean = true;
-                        labels.push((xcss_source::state_key(&key), None));
+                        labels.push((
+                            self.snapshot.naming_conventions().states.state_key(&key),
+                            None,
+                        ));
                     } else if member.flags().intersects(TypeFlags::StringLiteral)
                         && let Some(LiteralValue::String(value)) = member.as_literal_type().value()
                     {
                         strings = true;
                         valid &= !value.is_empty();
                         labels.push((
-                            format!("{}--{value}", xcss_source::state_key(&key)),
+                            format!(
+                                "{}--{value}",
+                                self.snapshot.naming_conventions().states.state_key(&key)
+                            ),
                             Some(value.to_owned()),
                         ));
                     } else {

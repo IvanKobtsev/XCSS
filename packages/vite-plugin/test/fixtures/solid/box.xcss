@@ -1,4 +1,4 @@
-.box { width: --width; $:selected { color: red; } $:phase--draft { opacity: .8; } }
+.box { width: --width; $:isSelected { color: red; } $:phase--draft { opacity: .8; } }
 
 @variants Tone: .primary, .secondary;
 .primary { color: navy; }

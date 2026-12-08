@@ -5,8 +5,8 @@ import { Compiler, LanguageService, formatSource } from '../index.js'
 test('constant exports expand separately from styles and XCSS imports do not need markers', () => {
   const c = new Compiler()
   c.setFile('theme.global.xcss', 1, '$base = 4px; @function double($n: length) => $n * 2;')
-  c.setFile('lib.xcss', 1, '$private = 3px; @export $header-height = @:double($base); @export $count = 3; .unrelated { color: red; }')
-  c.setFile('a.xcss', 1, '@import lib from "./lib.xcss"; @import { $private } from "./lib.xcss"; .a { width: lib.$header-height; height: $private; }')
+  c.setFile('lib.xcss', 1, '$private = 3px; @export $headerHeight = @:double($base); @export $count = 3; .unrelated { color: red; }')
+  c.setFile('a.xcss', 1, '@import lib from "./lib.xcss"; @import { $private } from "./lib.xcss"; .a { width: lib.$headerHeight; height: $private; }')
   c.setResolution('a.xcss', './lib.xcss', 'lib.xcss')
   const values = c.compileConstants('lib.xcss')
   assert.equal(values.success, true, JSON.stringify(values.diagnostics))
@@ -80,8 +80,8 @@ test('unused marked constants count TS values, aliases, destructuring and escape
 
 test('constant exports format and cross-language editor operations retain their identities', () => {
   const service = new LanguageService()
-  const css = '@export $header-height: length = 20px; $private = red;'
-  const caller = '@import header from "header"; .a { width: header.$header-height; }'
+  const css = '@export $headerHeight: length = 20px; $private = red;'
+  const caller = '@import header from "header"; .a { width: header.$headerHeight; }'
   const ts = 'import { xConstants as c } from "./header.xcss"; void c.headerHeight; const { headerHeight } = c;'
   service.setFile('header.xcss', 1, css)
   service.setFile('caller.xcss', 1, caller)
@@ -91,21 +91,21 @@ test('constant exports format and cross-language editor operations retain their 
   service.setTypescriptFile('app.ts', 1, ts)
   const position = { line: 0, character: ts.indexOf('c.headerHeight') + 3 }
   assert.equal(service.definition('app.ts', position)[0].uri, 'header.xcss')
-  assert.equal(service.hover('app.ts', position).name, '$header-height')
+  assert.equal(service.hover('app.ts', position).name, '$headerHeight')
   assert.ok(service.completion('app.ts', position).some(item => item.label === 'headerHeight'))
-  const cssPosition = { line: 0, character: css.indexOf('$header-height') + 1 }
+  const cssPosition = { line: 0, character: css.indexOf('$headerHeight') + 1 }
   assert.equal(service.references('header.xcss', cssPosition, false).filter(item => item.uri === 'app.ts').length, 2)
   const edits = service.renameConstant('header.xcss', cssPosition, 'bar-height')
   assert.ok(edits.some(edit => edit.newText === '$bar-height'))
   assert.ok(edits.some(edit => edit.newText === 'header.$bar-height'))
   assert.ok(edits.some(edit => edit.newText === 'barHeight'))
   assert.ok(edits.some(edit => edit.newText === 'barHeight: headerHeight'))
-  const items = service.completion('caller.xcss', { line: 0, character: caller.indexOf('$header-height') + 4 })
-  assert.ok(items.some(item => item.newText === 'header.$header-height'))
+  const items = service.completion('caller.xcss', { line: 0, character: caller.indexOf('$headerHeight') + 4 })
+  assert.ok(items.some(item => item.newText === 'header.$headerHeight'))
   assert.ok(!service.document('header.xcss').diagnostics.some(d => d.code === 'XC-520'))
-  const formatted = formatSource('@export   $header-height: length=20px;')
+  const formatted = formatSource('@export   $headerHeight: length=20px;')
   assert.deepEqual(formatted.diagnostics, [])
-  assert.match(formatted.text, /@export \$header-height/)
+  assert.match(formatted.text, /@export \$headerHeight/)
   service.setTypescriptFile('app.ts', 2, 'import type { xConstants as c } from "./header.xcss"; type T = typeof c;')
   assert.ok(service.document('header.xcss').diagnostics.some(d => d.code === 'XC-520'))
   service.setTypescriptProject(null)

@@ -1,5 +1,7 @@
 //! Source identities, immutable revisions and original-source locations.
+mod conventions;
 mod message;
+pub use conventions::{NamingConvention, NamingConventions};
 mod names;
 pub use message::{CodeQuote, DiagnosticMessage, DiagnosticPart, DiagnosticType};
 pub use names::Names;
@@ -13,7 +15,7 @@ pub fn scoped_property(file: &FileId, name: &str) -> String {
     format!("{name}-xcss-{hash:016x}")
 }
 
-/// JSX state keys use the same kebab spelling in selectors and attributes.
+/// Convert JSX state keys when the project selects the kebab-case convention.
 pub fn state_key(key: &str) -> String {
     let chars: Vec<_> = key.chars().collect();
     let mut out = String::new();

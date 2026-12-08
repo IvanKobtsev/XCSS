@@ -3,6 +3,39 @@ use xcss_language_service as service;
 use xcss_source::{FileId, Position};
 
 #[napi(object)]
+pub struct NamingConventions {
+    #[napi(ts_type = "'camelCase' | 'kebab-case'")]
+    pub constants: Option<String>,
+    #[napi(ts_type = "'camelCase' | 'kebab-case'")]
+    pub classes: Option<String>,
+    #[napi(ts_type = "'camelCase' | 'kebab-case'")]
+    pub states: Option<String>,
+    #[napi(ts_type = "'camelCase' | 'kebab-case'")]
+    pub variant_groups: Option<String>,
+}
+
+impl NamingConventions {
+    fn resolve(self) -> napi::Result<service::NamingConventions> {
+        fn parse(value: Option<String>, key: &str) -> napi::Result<service::NamingConvention> {
+            value
+                .map(|value| {
+                    service::NamingConvention::parse(&value).map_err(|error| {
+                        napi::Error::from_reason(format!("namingConventions.{key}: {error}"))
+                    })
+                })
+                .transpose()
+                .map(Option::unwrap_or_default)
+        }
+        Ok(service::NamingConventions {
+            constants: parse(self.constants, "constants")?,
+            classes: parse(self.classes, "classes")?,
+            states: parse(self.states, "states")?,
+            variant_groups: parse(self.variant_groups, "variantGroups")?,
+        })
+    }
+}
+
+#[napi(object)]
 pub struct EditorPosition {
     pub line: u32,
     pub character: u32,
@@ -428,6 +461,11 @@ impl LanguageService {
         self.inner
             .set_suffix_length(length as usize)
             .map_err(napi::Error::from_reason)
+    }
+    #[napi]
+    pub fn set_naming_conventions(&mut self, options: NamingConventions) -> napi::Result<()> {
+        self.inner.set_naming_conventions(options.resolve()?);
+        Ok(())
     }
     #[napi]
     pub fn set_typescript_project(&mut self, config: Option<String>) {

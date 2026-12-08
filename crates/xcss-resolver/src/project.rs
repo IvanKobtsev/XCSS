@@ -5,6 +5,7 @@ use std::{
 };
 #[derive(Clone, Debug)]
 pub struct ProjectConfig {
+    pub naming_conventions: xcss_core::NamingConventions,
     pub suffix_length: usize,
     pub tsconfig: PathBuf,
     pub explicit_tsconfig: bool,
@@ -37,7 +38,28 @@ impl ProjectConfig {
                     .filter(|s| !s.trim().is_empty())
                     .ok_or("tsconfig must be a nonempty string")?,
             };
+            let mut naming_conventions = xcss_core::NamingConventions::default();
+            if let Some(value) = document.get("namingConventions") {
+                let object = value
+                    .as_object()
+                    .ok_or("namingConventions must be an object")?;
+                for (key, value) in object {
+                    let target = match key.as_str() {
+                        "constants" => &mut naming_conventions.constants,
+                        "classes" => &mut naming_conventions.classes,
+                        "states" => &mut naming_conventions.states,
+                        "variantGroups" => &mut naming_conventions.variant_groups,
+                        _ => return Err(format!("Unknown namingConventions.{key}")),
+                    };
+                    *target = value
+                        .as_str()
+                        .ok_or_else(|| "must be a string".to_owned())
+                        .and_then(xcss_core::NamingConvention::parse)
+                        .map_err(|error| format!("namingConventions.{key}: {error}"))?;
+                }
+            }
             Ok(Self {
+                naming_conventions,
                 suffix_length,
                 tsconfig: root.join(tsconfig),
                 explicit_tsconfig: document.get("tsconfig").is_some(),

@@ -70,7 +70,9 @@ fn run() -> Result<(), String> {
     scan(&root, &mut paths)?;
     paths.sort();
     let mut host = AnalysisHost::new();
-    host.set_suffix_length(xcss_resolver::ProjectConfig::load(&root)?.suffix_length)?;
+    let project_config = xcss_resolver::ProjectConfig::load(&root)?;
+    host.set_naming_conventions(project_config.naming_conventions);
+    host.set_suffix_length(project_config.suffix_length)?;
     let mut files = BTreeMap::new();
     for path in paths {
         let module = module_id(&root, &path)?;

@@ -450,6 +450,10 @@ mod project_tests {
         }
         let defaults = ProjectConfig::load(&root).unwrap();
         assert_eq!(defaults.suffix_length, 3);
+        assert_eq!(
+            defaults.naming_conventions,
+            xcss_core::NamingConventions::default()
+        );
         assert_eq!(defaults.tsconfig, root.join("tsconfig.json"));
         fs::write(
             &path,
@@ -460,6 +464,53 @@ mod project_tests {
         assert_eq!(config.suffix_length, 5);
         assert_eq!(config.tsconfig, root.join("./app.json"));
         assert_eq!(config.document["cross-figma"]["output"], "figma");
+        for document in [
+            "{}",
+            r#"{"namingConventions":{}}"#,
+            r#"{"namingConventions":{"classes":"camelCase"}}"#,
+        ] {
+            fs::write(&path, document).unwrap();
+            assert_eq!(
+                ProjectConfig::load(&root).unwrap().naming_conventions,
+                Default::default()
+            );
+        }
+        fs::write(
+            &path,
+            r#"{"namingConventions":{"classes":"kebab-case","variantGroups":"kebab-case"}}"#,
+        )
+        .unwrap();
+        let names = ProjectConfig::load(&root).unwrap().naming_conventions;
+        assert_eq!(names.classes, xcss_core::NamingConvention::KebabCase);
+        assert_eq!(names.variant_groups, xcss_core::NamingConvention::KebabCase);
+        assert_eq!(names.constants, xcss_core::NamingConvention::CamelCase);
+        for (document, field) in [
+            (r#"{"namingConventions":null}"#, "namingConventions"),
+            (r#"{"namingConventions":[]}"#, "namingConventions"),
+            (
+                r#"{"namingConventions":{"classes":"PascalCase"}}"#,
+                "namingConventions.classes",
+            ),
+            (
+                r#"{"namingConventions":{"constants":null}}"#,
+                "namingConventions.constants",
+            ),
+            (
+                r#"{"namingConventions":{"states":false}}"#,
+                "namingConventions.states",
+            ),
+            (
+                r#"{"namingConventions":{"variantGroup":"camelCase"}}"#,
+                "namingConventions.variantGroup",
+            ),
+        ] {
+            fs::write(&path, document).unwrap();
+            let error = ProjectConfig::load(&root).unwrap_err();
+            assert!(
+                error.contains("xcss.config.json") && error.contains(field),
+                "{error}"
+            );
+        }
         for invalid in [
             r#"{"suffixLength":0}"#,
             r#"{"suffixLength":17}"#,

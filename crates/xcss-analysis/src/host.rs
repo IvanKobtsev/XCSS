@@ -14,11 +14,18 @@ pub struct AnalysisHost {
     generation: u64,
     cached: Option<AnalysisSnapshot>,
     suffix_length: Option<usize>,
+    naming_conventions: NamingConventions,
     external_variants: VariantResolutions,
 }
 impl AnalysisHost {
     pub fn new() -> Self {
         Self::default()
+    }
+    pub fn set_naming_conventions(&mut self, conventions: NamingConventions) {
+        if self.naming_conventions != conventions {
+            self.naming_conventions = conventions;
+            self.changed();
+        }
     }
     pub fn set_suffix_length(&mut self, length: usize) -> Result<(), String> {
         if !(1..=16).contains(&length) {
@@ -92,6 +99,7 @@ impl AnalysisHost {
             self.files.clone(),
             &self.resolutions,
             self.suffix_length.unwrap_or(3),
+            self.naming_conventions,
             &self.external_variants,
         )));
         self.cached = Some(snapshot.clone());
@@ -102,6 +110,9 @@ impl AnalysisHost {
 #[derive(Clone)]
 pub struct AnalysisSnapshot(Arc<Database>);
 impl AnalysisSnapshot {
+    pub fn naming_conventions(&self) -> NamingConventions {
+        self.0.naming_conventions
+    }
     pub fn variant_requests(&self) -> Vec<VariantRequest> {
         variants::requests(&self.0)
     }

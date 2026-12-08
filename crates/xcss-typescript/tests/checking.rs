@@ -20,7 +20,7 @@ fn project(files: &[(&str, &str)]) -> Project {
 fn custom_states_infer_boolean_keys_and_qualified_union_values() {
     let mut host = AnalysisHost::new();
     host.set_file(FileId("a.xcss".into()), 1,
-        ".Button { $:draft {} $:is-selected {} $:phase--draft {} $:phase--published {} $:status--draft {} }").unwrap();
+        ".Button { $:draft {} $:isSelected {} $:phase--draft {} $:phase--published {} $:status--draft {} }").unwrap();
     let p = project(&[
         (
             "tsconfig.json",
@@ -49,7 +49,7 @@ declare const optional: { xState?: { status?: 'draft' | null } };
         states.keys().map(String::as_str).collect::<Vec<_>>(),
         [
             "draft",
-            "is-selected",
+            "isSelected",
             "phase--draft",
             "phase--published",
             "status--draft"
@@ -60,6 +60,10 @@ declare const optional: { xState?: { status?: 'draft' | null } };
 #[test]
 fn custom_states_reject_invalid_types_collisions_and_unknown_selectors() {
     let mut host = AnalysisHost::new();
+    host.set_naming_conventions(xcss_source::NamingConventions {
+        states: xcss_source::NamingConvention::KebabCase,
+        ..Default::default()
+    });
     host.set_file(FileId("a.xcss".into()), 1, ".Button { $:missing {} }")
         .unwrap();
     let p = project(&[

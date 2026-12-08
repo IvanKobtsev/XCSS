@@ -7,6 +7,39 @@ use std::{
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[test]
+fn naming_conventions_apply_to_check_and_compile() {
+    let root = sandbox();
+    fs::write(root.join("a.xcss"), "@export $header-height = 2px; .ButtonRoot { $:is-selected { color: red; } } @variants button-kind: .ButtonRoot;").unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_xcss"))
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let initial = run(&["check"]);
+    assert!(!initial.status.success());
+    assert!(String::from_utf8_lossy(&initial.stderr).contains("XC-221"));
+    fs::write(root.join("xcss.config.json"), r#"{"namingConventions":{"constants":"kebab-case","states":"kebab-case","variantGroups":"kebab-case"}}"#).unwrap();
+    for args in [vec!["check"], vec!["compile", "a.xcss", "-o", "out.css"]] {
+        let output = run(&args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    fs::write(
+        root.join("xcss.config.json"),
+        r#"{"namingConventions":{"classes":"invalid"}}"#,
+    )
+    .unwrap();
+    let invalid = run(&["check"]);
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("namingConventions.classes"));
+}
+
+#[test]
 fn custom_states_are_checked_against_connected_jsx() {
     let root = sandbox();
     fs::write(

@@ -19,7 +19,7 @@ it('loads values without source-module CSS in dev/build, and retains CSS for mix
   const root = await mkdtemp(join(process.cwd(), 'xcss-constants-'))
   try {
     await writeFile(join(root, 'index.html'), '<html><body><script type="module" src="/app.ts"></script></body></html>')
-    await writeFile(join(root, 'theme.xcss'), '@export $header-height = 20px; $private = red; @export $image = url("./image.svg"); .never-loaded { color: red; }')
+    await writeFile(join(root, 'theme.xcss'), '@export $headerHeight = 20px; $private = red; @export $image = url("./image.svg"); .neverLoaded { color: red; }')
     await writeFile(join(root, 'image.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
     await writeFile(join(root, 'app.ts'), 'import { xConstants as header } from "./theme.xcss"; document.body.dataset.height = header.headerHeight; document.body.style.backgroundImage = header.image;')
     const config = { root, configFile: false as const, logLevel: 'silent' as const, plugins: [xcss()] }
@@ -32,7 +32,7 @@ it('loads values without source-module CSS in dev/build, and retains CSS for mix
       expect(map && 'sourcesContent' in map ? map.sourcesContent?.join('\n') : '').toContain('from "./theme.xcss"')
       const constants = await server.transformRequest('/theme.xcss?xcss-constants')
       expect(constants?.code).toContain('headerHeight')
-      expect(constants?.code).not.toContain('never-loaded')
+      expect(constants?.code).not.toContain('neverLoaded')
       expect(constants?.code).not.toContain('__xcss_layers')
       expect(constants?.code).toContain('image.svg')
     } finally { await server.close() }
@@ -44,8 +44,8 @@ it('loads values without source-module CSS in dev/build, and retains CSS for mix
     expect(files.some(file => file.fileName.endsWith('.css'))).toBe(false)
     expect(files.some(file => file.fileName.endsWith('.svg'))).toBe(true)
     expect(files.filter(file => file.type === 'chunk').map(file => file.code).join('\n')).toContain('20px')
-    await writeFile(join(root, 'app.ts'), 'import styles, { xConstants } from "./theme.xcss"; document.body.className = styles["never-loaded"]; document.body.dataset.height = xConstants.headerHeight;')
+    await writeFile(join(root, 'app.ts'), 'import styles, { xConstants } from "./theme.xcss"; document.body.className = styles["neverLoaded"]; document.body.dataset.height = xConstants.headerHeight;')
     const mixed = await run()
-    expect(mixed.flatMap(file => file.type === 'asset' && file.fileName.endsWith('.css') ? [file.source] : []).join('\n')).toContain('never-loaded')
+    expect(mixed.flatMap(file => file.type === 'asset' && file.fileName.endsWith('.css') ? [file.source] : []).join('\n')).toContain('neverLoaded')
   } finally { await rm(root, { recursive: true, force: true }) }
 }, compilerTimeout)

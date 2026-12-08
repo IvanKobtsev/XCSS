@@ -52,7 +52,7 @@ test('retains project state, updates global injection resolution and rejects sta
  const c=new Compiler();c.setFile('a.global.xcss',1,'@injection tone {}');c.setFile('b.xcss',2,'.b { @:tone; }');assert.equal(c.compile('b.xcss').success,true);c.setFile('c.global.xcss',3,'@injection tone {}');assert.equal(c.compile('b.xcss').success,false);c.removeFile('c.global.xcss',4);assert.equal(c.compile('b.xcss').success,true);assert.throws(()=>c.setFile('b.xcss',1,''),/StaleRevision/)
 })
 
-test('class dictionaries retain JavaScript prototype-shaped names as data',()=>{const result=compile('.__proto__ { color: red; } .constructor { color: blue; }');const classes=result.artifacts[0].classes;assert.equal(Object.hasOwn(classes,'__proto__'),true);assert.equal(typeof classes.__proto__,'string');assert.equal(typeof classes.constructor,'string')})
+test('class dictionaries retain JavaScript prototype-shaped names as data',()=>{const result=compile('.toString { color: red; } .constructor { color: blue; }');const classes=result.artifacts[0].classes;assert.equal(Object.hasOwn(classes,'toString'),true);assert.equal(typeof classes.toString,'string');assert.equal(typeof classes.constructor,'string')})
 
 
 test('infers zero as length and compiles silent line comments', () => {

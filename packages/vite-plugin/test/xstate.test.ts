@@ -26,6 +26,26 @@ it('keeps boolean names and qualified values separate, with inactive and unused 
   expect(() => resolveXState({ selected: 1 } as unknown as XState, names)).toThrow(/Invalid xState/)
 })
 
+it.each(['camelCase', 'kebab-case'] as const)('uses %s state labels in React, Solid and transforms', convention => {
+  const key = convention === 'camelCase' ? 'isSelected' : 'is-selected'
+  const phase = convention === 'camelCase' ? 'LoadPhase' : 'load-phase'
+  const names = { [key]: 'data-selected-test', [`${phase}--In-progress`]: 'data-phase-test' }
+  const values = { isSelected: true, LoadPhase: 'In-progress' }
+  expect(resolveXState(values, names, convention)).toEqual({ 'data-selected-test': 'true', 'data-phase-test': 'true' })
+  const react = runtime.createXcssRuntime({}, names, convention)
+  expect(renderToStaticMarkup(react.jsx('div', { xState: values }))).toContain('data-selected-test="true"')
+  let state: XState = values
+  const props = solidProps([{ get xState() { return state } }], {}, names, convention)
+  expect(props['data-selected-test']).toBe('true')
+  expect(props['data-phase-test']).toBe('true')
+  state = { isSelected: false, LoadPhase: null }
+  expect(props['data-selected-test']).toBe('false')
+  expect(props['data-phase-test']).toBeUndefined()
+  for (const transform of [transformReact, transformSolid]) {
+    expect(transform('<div xState={{ isSelected: true }} />', 'app.tsx', {}, names, convention)?.code).toContain(JSON.stringify(convention))
+  }
+})
+
 it('transforms React states after spreads, preserves evaluation order and supports fallback keys and SSR', () => {
   const source = `
     export const log = [];

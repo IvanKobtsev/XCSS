@@ -174,6 +174,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
       if (!owner && hasIntrinsicXVars(code, id)) this.error('xVars requires a default-imported XCSS module.')
       if (hasIntrinsicXVars(code, id, 'xVariant') && !classPlan?.connections[file]) this.error('xVariant requires a connected XCSS module and inclusion in the configured TypeScript project.')
       if (!owner && hasIntrinsicXVars(code, id, 'xState')) this.error('xState requires a default-imported XCSS module.')
+      let stateConvention: import('./xstate.js').StateConvention = 'camelCase'
       let stateAttributes: Record<string, string> | null = null
       let variableNames: Record<string, string> | null = null
       if (owner) {
@@ -181,10 +182,11 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
         if (!artifact) this.error('Missing connected XCSS module ' + owner)
         variableNames = artifact.cssVars
         stateAttributes = artifact.stateAttributes
+        stateConvention = artifact.stateConvention
       }
       const sites = classPlan?.sites.filter(site => site.moduleId === file) ?? []
       if (!sites.length) {
-        const transformed = /\.[jt]sx$/i.test(id) ? (framework === 'solid' ? transformSolid(code, id, variableNames, stateAttributes) : transformReact(code, id, variableNames, stateAttributes)) : undefined
+        const transformed = /\.[jt]sx$/i.test(id) ? (framework === 'solid' ? transformSolid(code, id, variableNames, stateAttributes, stateConvention) : transformReact(code, id, variableNames, stateAttributes, stateConvention)) : undefined
         const prelude = globalImport()
         const output = constantsImportTransform(transformed?.code ?? code, id, prelude)
         return prelude || output.code !== code ? { code: output.code, map: transformed ? null : output.map } : transformed
@@ -232,7 +234,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
         return result
       }
       let output = render(0, code.length)
-      if (/\.[jt]sx$/i.test(id)) output = (framework === 'solid' ? transformSolid(output, id, variableNames, stateAttributes) : transformReact(output, id, variableNames, stateAttributes))?.code ?? output
+      if (/\.[jt]sx$/i.test(id)) output = (framework === 'solid' ? transformSolid(output, id, variableNames, stateAttributes, stateConvention) : transformReact(output, id, variableNames, stateAttributes, stateConvention))?.code ?? output
       const helperImport = 'import { resolveVariants as ' + variants + ', resolveVariantProps as ' + variantProps + ' } from "@cross-css/vite";'
       return { code: globalImport() + constantsImports(output, id) + '\n' + helperImport + '\n' + [...imports].map(path => 'import ' + JSON.stringify(path) + ';').join('\n'), map: null }
     },

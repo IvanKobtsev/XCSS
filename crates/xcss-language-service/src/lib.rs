@@ -4,11 +4,12 @@ use xcss_source::{Diagnostic, FileId, Location, Position, TextRange};
 use xcss_syntax::{NodeKind, TokenKind};
 
 pub use xcss_analysis::UpdateError;
-pub const API_VERSION: u32 = 9;
+pub const API_VERSION: u32 = 10;
 use std::{
     collections::BTreeMap,
     sync::{Arc, OnceLock},
 };
+pub use xcss_source::{NamingConvention, NamingConventions};
 
 #[derive(Clone, Default)]
 struct TypescriptState {
@@ -178,6 +179,9 @@ impl LanguageService {
     }
     pub fn set_resolution(&mut self, file: FileId, specifier: String, target: Option<FileId>) {
         self.host.set_resolution(file, specifier, target);
+    }
+    pub fn set_naming_conventions(&mut self, conventions: NamingConventions) {
+        self.host.set_naming_conventions(conventions);
     }
     pub fn set_suffix_length(&mut self, length: usize) -> Result<(), String> {
         self.host.set_suffix_length(length)

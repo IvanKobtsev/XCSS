@@ -67,7 +67,9 @@ pub(super) fn check_project(args: &[String]) -> Result<(), String> {
         .into_iter()
         .partition(|path| path.extension().is_some_and(|ext| ext == "xcss"));
     let mut service = LanguageService::new();
-    service.set_suffix_length(xcss_resolver::ProjectConfig::load(root)?.suffix_length)?;
+    let project_config = xcss_resolver::ProjectConfig::load(root)?;
+    service.set_naming_conventions(project_config.naming_conventions);
+    service.set_suffix_length(project_config.suffix_length)?;
     let mut sources = BTreeMap::new();
     for path in stylesheets {
         let id = module_id(root, &path)?;

@@ -21,7 +21,7 @@ declare module '@solidjs/web/jsx-runtime' {
   }
 }
 
-export function solidProps(sources: readonly (Record<string, any> | (() => Record<string, any>))[], variableNames?: VariableNames | null, stateAttributes: StateAttributes | null = null): Record<string, any> {
+export function solidProps(sources: readonly (Record<string, any> | (() => Record<string, any>))[], variableNames?: VariableNames | null, stateAttributes: StateAttributes | null = null, convention: import('./xstate.js').StateConvention = 'camelCase'): Record<string, any> {
   const objects = () => sources.map(source => typeof source === 'function' ? source() : source)
   const props = new Proxy({} as Record<string, any>, {
     get: (_, key) => { for (const object of objects().reverse()) if (object != null && key in object) return object[key as string] },
@@ -50,7 +50,7 @@ export function solidProps(sources: readonly (Record<string, any> | (() => Recor
       return { ...base, ...values }
     },
   }
-  const states = () => 'xState' in props ? resolveXState(props.xState, stateAttributes) : {}
+  const states = () => 'xState' in props ? resolveXState(props.xState, stateAttributes, convention) : {}
   const stateNames = new Set(Object.values(stateAttributes ?? {}))
   return new Proxy(rest, {
     get: (target, key) => key === 'class' || key === 'style' ? bindings[key] : stateNames.has(String(key)) && 'xState' in props ? states()[String(key)] : Reflect.get(target, key),

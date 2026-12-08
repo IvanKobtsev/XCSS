@@ -36,7 +36,7 @@ function checkFixture(app: Fixture) {
   expect(app.literalHtml.toLowerCase()).not.toContain('xvariant')
   expect(app.variantHtml.toLowerCase()).not.toContain('xvariant')
   expect(app.html).toContain('<span>24px</span>')
-  expect(app.html).toMatch(/data-selected-xcss-[a-f0-9]+="true"/)
+  expect(app.html).toMatch(/data-xcss-encoded-697353656c6563746564-xcss-[a-f0-9]+="true"/)
   expect(app.html).toMatch(/data-phase--draft-xcss-[a-f0-9]+="true"/)
   expect(app.html.toLowerCase()).not.toContain('xstate')
   expect(app.html).not.toContain('xVars')
