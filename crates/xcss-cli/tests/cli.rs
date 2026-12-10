@@ -852,12 +852,11 @@ fn cross_figma_custom_filenames_apply_to_import_update_and_compile() {
     });
     fs::write(root.join("snapshot.json"), snapshot.to_string()).unwrap();
     let run = |args: &[&str]| {
-        let result = Command::new(env!("CARGO_BIN_EXE_xcss"))
+        Command::new(env!("CARGO_BIN_EXE_xcss"))
             .current_dir(&root)
             .args(args)
             .output()
-            .unwrap();
-        result
+            .unwrap()
     };
     let imported = run(&["cross-figma", "import", "snapshot.json"]);
     assert!(
