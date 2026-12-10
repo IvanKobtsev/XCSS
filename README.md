@@ -322,6 +322,12 @@ see its [API examples](packages/native/README.md).
 
 ## Development
 
+`corepack pnpm build` runs `cargo clean` before building the native binding and
+CLI. Direct native package builds and `corepack pnpm test` use the same cleanup.
+This removes accumulated Rust build artifacts, so each native build recompiles
+from scratch. Direct `cargo build` and `cargo test` commands retain Cargo's normal
+caching; run `cargo clean` first when using those commands to reclaim space.
+
 ```console
 corepack pnpm install
 corepack pnpm test:engine

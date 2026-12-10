@@ -5,6 +5,17 @@ import { fileURLToPath } from 'node:url'
 
 const packageDir = dirname(dirname(fileURLToPath(import.meta.url)))
 const workspaceDir = join(packageDir, '..', '..')
+// Clear old binaries, debug symbols, and incremental caches before rebuilding.
+const clean = spawnSync(
+  'cargo',
+  ['clean', '--manifest-path', join(workspaceDir, 'Cargo.toml')],
+  { cwd: workspaceDir, encoding: 'utf8', shell: process.platform === 'win32' },
+)
+if (clean.error) console.error(clean.error.message)
+if (clean.stdout) process.stdout.write(clean.stdout)
+if (clean.stderr) process.stderr.write(clean.stderr)
+if (clean.status !== 0) process.exit(clean.status ?? 1)
+
 const typeFolder = join(workspaceDir, 'target', 'napi-types')
 await mkdir(typeFolder, { recursive: true })
 const cargo = spawnSync(
