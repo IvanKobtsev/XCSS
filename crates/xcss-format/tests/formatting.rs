@@ -27,6 +27,51 @@ fn css_layout() {
 }
 
 #[test]
+fn trailing_blank_lines_are_removed_from_blocks() {
+    for end_of_line in [EndOfLine::Lf, EndOfLine::Crlf] {
+        let options = FormatOptions {
+            end_of_line,
+            ..Default::default()
+        };
+        for (source, expected) in [
+            (
+                ".box {\n  width: 100px;\n\n}",
+                ".box {\n  width: 100px;\n}\n",
+            ),
+            (
+                ".box {\n  width: 100px;\n \t\n\n}",
+                ".box {\n  width: 100px;\n}\n",
+            ),
+            (".box {\n\n}", ".box {\n}\n"),
+            (
+                "@media (width > 1px) {\n.box {\nwidth: 100px;\n\n}\n\n}",
+                "@media (width > 1px) {\n  .box {\n    width: 100px;\n  }\n}\n",
+            ),
+            (
+                ".box { width: 100px; /* trailing */\n\n}",
+                ".box {\n  width: 100px; /* trailing */\n}\n",
+            ),
+            (".box {\n// trailing\n\n}", ".box {\n  // trailing\n}\n"),
+            (
+                ".box { width: 100px;\n\nheight: 100px;\n\n}\n\n.next {}",
+                ".box {\n  width: 100px;\n\n  height: 100px;\n}\n\n.next {\n}\n",
+            ),
+        ] {
+            for input_eol in ["\n", "\r\n"] {
+                let expected = match end_of_line {
+                    EndOfLine::Lf => expected.to_owned(),
+                    EndOfLine::Crlf => expected.replace('\n', "\r\n"),
+                };
+                assert_eq!(
+                    formatted(&source.replace('\n', input_eol), &options),
+                    expected
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn custom_states_preserve_selector_atoms_and_constants() {
     let text = formatted(
         "$color=red;.Button{$:selected:hover,$:phase--draft$:selected{color:$color}&:not($:selected){opacity:.5}}",

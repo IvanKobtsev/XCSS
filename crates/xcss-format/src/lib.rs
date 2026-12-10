@@ -222,7 +222,14 @@ impl Printer<'_> {
         let mut cursor = start;
         let mut ignored = false;
         for node in nodes {
-            self.gap(&mut out, cursor, node.range.start, depth, &mut ignored);
+            self.gap(
+                &mut out,
+                cursor,
+                node.range.start,
+                depth,
+                &mut ignored,
+                true,
+            );
             if !out.is_empty() && !out.ends_with('\n') {
                 out.push_str(self.eol());
             }
@@ -235,13 +242,21 @@ impl Printer<'_> {
             ignored = false;
             cursor = node.range.end;
         }
-        self.gap(&mut out, cursor, end, depth, &mut ignored);
+        self.gap(&mut out, cursor, end, depth, &mut ignored, false);
         if !out.is_empty() && !out.ends_with('\n') {
             out.push_str(self.eol());
         }
         out
     }
-    fn gap(&self, out: &mut String, start: usize, end: usize, depth: usize, ignored: &mut bool) {
+    fn gap(
+        &self,
+        out: &mut String,
+        start: usize,
+        end: usize,
+        depth: usize,
+        ignored: &mut bool,
+        preserve_blank_lines: bool,
+    ) {
         let mut cursor = start;
         for token in self.parse.tokens.iter().filter(|t| {
             t.range.start >= start && t.range.end <= end && t.kind == TokenKind::Comment
@@ -265,7 +280,9 @@ impl Printer<'_> {
             if !out.ends_with('\n') {
                 out.push_str(self.eol());
             }
-            if gap.bytes().filter(|c| *c == b'\n').count() > 1
+            // Keep separation between nodes, but never before a closing brace or EOF.
+            if preserve_blank_lines
+                && gap.bytes().filter(|c| *c == b'\n').count() > 1
                 && !out.ends_with(&format!("{}{}", self.eol(), self.eol()))
             {
                 out.push_str(self.eol());
