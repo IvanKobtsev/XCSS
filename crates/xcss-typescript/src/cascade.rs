@@ -571,7 +571,7 @@ pub(crate) fn plan(
     }
     let shared: BTreeSet<_> = consumers
         .iter()
-        .filter(|(_, c)| c.len() > 1)
+        .filter(|(_, consumers)| consumers.iter().any(|c| c.0 != consumers[0].0))
         .map(|(m, _)| m.clone())
         .collect();
     let mut diagnostics = Vec::new();
@@ -586,7 +586,7 @@ pub(crate) fn plan(
             module,
             TextRange::default(),
             format!(
-                "XCSS module '{}' is consumed by multiple components: {names}. It is pinned to layer-0; split it into separate modules or make it global.",
+                "XCSS module '{}' is consumed by components in multiple source files: {names}. It is pinned to layer-0; split it into separate modules or make it global.",
                 module.0
             ),
         );
@@ -762,10 +762,9 @@ pub(crate) fn plan(
         for (component, data) in components {
             for module in data.classes {
                 if !shared.contains(&module) {
-                    result.insert(
-                        module,
-                        levels[groups[indices[&Vertex(component.clone(), None)]]],
-                    );
+                    let level = levels[groups[indices[&Vertex(component.clone(), None)]]];
+                    let module_level = result.entry(module).or_default();
+                    *module_level = (*module_level).max(level);
                 }
             }
         }

@@ -82,11 +82,18 @@ through a wrapper adds no level and follows the particular prop's destinations.
 Hooks and ordinary function calls create no dependency edges. External components
 without an inspectable implementation provide a level-0 boundary.
 
-A module whose classes are used by several components is pinned to level 0 and
-reports `XC-514`, recommending separate modules or a global stylesheet. Imports
-of constants alone do not count as consumption. Shared-module outgoing passes
-do not affect ranking. Circular style passing reports `XC-010` with the modules,
-components, and related JSX locations. Forwarding-only cycles do not raise levels.
+Several components declared in the same TS/TSX file may use the same XCSS module.
+The module receives the highest calculated level among its consuming components.
+Components remain separate in the dependency graph; the module's combined level
+does not feed back into component ranking.
+
+A module whose classes are used by components in different source files is pinned
+to level 0 and reports `XC-514`, recommending separate modules or a global
+stylesheet. Imports of constants alone do not count as consumption. Outgoing
+passes from modules shared across files do not affect ranking. Circular style
+passing reports `XC-010` with the modules, components, and related JSX locations,
+including when components in one file share a module. Forwarding-only cycles do
+not raise levels.
 
 Vite imports one shared virtual stylesheet establishing the complete project
 order, such as `@layer layer-0, layer-1, layer-2;`, before ordinary module styles.

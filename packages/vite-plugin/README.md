@@ -145,9 +145,11 @@ know, such as a constructed `calc()` expression.
 
 
 Each TS/TSX file may default-import only one XCSS module; that module owns its
-classes and `xVars` aliases. Additional named, type-only, and side-effect imports
-are allowed. `xVars` accepts known aliases such as `boxHeight`, including through
-JSX spreads. It requires a default import and rejects raw `--...` keys; use
+classes and `xVars` aliases. Multiple components declared in that file may share
+the module; it receives the highest calculated cascade level of those components.
+Additional named, type-only, and side-effect imports are allowed. `xVars` accepts
+known aliases such as `boxHeight`, including through JSX spreads. It requires a
+default import and rejects raw `--...` keys; use
 `style` for raw custom properties. `Variants` remains a named type export.
 
 Migration: replace `import { styles, cssVars }` with `import styles`, and
