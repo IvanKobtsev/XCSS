@@ -20,6 +20,96 @@ struct Config {
     units: Units,
     #[serde(default, rename = "lowercaseNames")]
     lowercase_names: bool,
+    #[serde(
+        default,
+        rename = "fileNames",
+        deserialize_with = "deserialize_file_names"
+    )]
+    file_names: FileNames,
+}
+fn deserialize_file_names<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<FileNames, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if !value.is_object() {
+        return Err(serde::de::Error::custom(
+            "cross-figma.fileNames must be an object",
+        ));
+    }
+    serde_json::from_value(value)
+        .map_err(|error| serde::de::Error::custom(format!("cross-figma.fileNames: {error}")))
+}
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct FileNames {
+    tokens: String,
+    themes: String,
+    typography: String,
+    media: String,
+}
+impl Default for FileNames {
+    fn default() -> Self {
+        Self {
+            tokens: "tokens".into(),
+            themes: "themes".into(),
+            typography: "typography".into(),
+            media: "media".into(),
+        }
+    }
+}
+impl FileNames {
+    fn validate(&self) -> Result<()> {
+        for (field, base) in [
+            ("tokens", &self.tokens),
+            ("themes", &self.themes),
+            ("typography", &self.typography),
+            ("media", &self.media),
+        ] {
+            let device = base
+                .split('.')
+                .next()
+                .unwrap_or_default()
+                .trim_end()
+                .to_uppercase();
+            let reserved = matches!(
+                device.as_str(),
+                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+            ) || ["COM", "LPT"].iter().any(|prefix| {
+                device.strip_prefix(prefix).is_some_and(|number| {
+                    matches!(
+                        number,
+                        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                    )
+                })
+            });
+            if base.is_empty()
+                || base.trim() != base
+                || matches!(base.as_str(), "." | "..")
+                || base
+                    .chars()
+                    .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
+                || reserved
+            {
+                return Err(format!(
+                    "cross-figma.fileNames.{field}: invalid filename base {base:?}"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+fn insert_file(files: &mut BTreeMap<String, String>, base: &str, body: String) -> Result<()> {
+    let filename = format!("{base}.gen.xcss");
+    if let Some(existing) = files
+        .keys()
+        .find(|name| name.to_lowercase() == filename.to_lowercase())
+    {
+        return Err(format!(
+            "Generated filename collision: {existing} and {filename}"
+        ));
+    }
+    files.insert(filename, body);
+    Ok(())
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -260,6 +350,7 @@ fn block(selector: &str, values: &BTreeMap<String, String>) -> String {
     )
 }
 fn generate(snapshot: &Value, config: &Config) -> Result<BTreeMap<String, String>> {
+    config.file_names.validate()?;
     for unit in config
         .units
         .exact
@@ -273,7 +364,7 @@ fn generate(snapshot: &Value, config: &Config) -> Result<BTreeMap<String, String
     let m = Model::new(snapshot, config)?;
     let base = m.values(&m.defaults)?;
     let mut files = BTreeMap::new();
-    files.insert("globals.gen.xcss".into(), block(":root", &base));
+    insert_file(&mut files, &config.file_names.tokens, block(":root", &base))?;
     let overrides = |mapping: &BTreeMap<String, String>| -> Result<BTreeMap<String, String>> {
         Ok(m.values(&m.modes(mapping)?)?
             .into_iter()
@@ -292,10 +383,11 @@ fn generate(snapshot: &Value, config: &Config) -> Result<BTreeMap<String, String
             .lines()
             .map(|l| format!("  {l}\n"))
             .collect::<String>();
-        files.insert(
-            format!("{screen}-media.gen.xcss"),
+        insert_file(
+            &mut files,
+            &format!("{screen}-{}", config.file_names.media),
             format!("@media {} {{\n{inner}}}\n", s.media),
-        );
+        )?;
     }
     let mut themes = String::new();
     for (n, t) in &config.themes {
@@ -305,7 +397,7 @@ fn generate(snapshot: &Value, config: &Config) -> Result<BTreeMap<String, String
         ));
     }
     if !config.themes.is_empty() {
-        files.insert("themes.gen.xcss".into(), themes);
+        insert_file(&mut files, &config.file_names.themes, themes)?;
     }
     let mut typography = String::new();
     let mut names = BTreeSet::new();
@@ -453,7 +545,7 @@ fn generate(snapshot: &Value, config: &Config) -> Result<BTreeMap<String, String
                 .collect::<String>()
         ));
     }
-    files.insert("typography.gen.xcss".into(), typography);
+    insert_file(&mut files, &config.file_names.typography, typography)?;
     for key in ["paint", "effect", "grid"] {
         if snapshot["styles"][key]
             .as_array()
@@ -664,6 +756,7 @@ pub fn run(args: &[String]) -> Result<()> {
     if config.output.trim().is_empty() {
         return Err("cross-figma.output must not be empty".into());
     }
+    config.file_names.validate()?;
     if let Some(input) = input {
         return import(
             &fs::read(input).map_err(|e| e.to_string())?,
@@ -763,6 +856,157 @@ mod tests {
         serde_json::from_value(serde_json::json!({"output":"generated","screens":{"tablet":{"media":"(width < 1000px)","modes":{"Tokens":"Small"}}},"themes":{"compact":{"modes":{"Tokens":"Small"}}},"units":{"prefix":{"Spacing/":"px"}}})).unwrap()
     }
     #[test]
+    fn filename_defaults_and_partial_overrides() {
+        for extra in [serde_json::json!({}), serde_json::json!({"fileNames":{}})] {
+            let mut value = serde_json::json!({"output":"generated"});
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let cfg: Config = serde_json::from_value(value).unwrap();
+            let output = generate(&fixture(), &cfg).unwrap();
+            assert_eq!(
+                output.keys().map(String::as_str).collect::<Vec<_>>(),
+                ["tokens.gen.xcss", "typography.gen.xcss"]
+            );
+        }
+        let cfg: Config = serde_json::from_value(
+            serde_json::json!({"output":"generated","fileNames":{"tokens":"globals"}}),
+        )
+        .unwrap();
+        let output = generate(&fixture(), &cfg).unwrap();
+        assert!(output.contains_key("globals.gen.xcss"));
+        assert!(output.contains_key("typography.gen.xcss"));
+        assert!(!output.contains_key("tokens.gen.xcss"));
+    }
+
+    #[test]
+    fn custom_filename_bases_preserve_case_and_global_markers() {
+        let mut cfg = config();
+        cfg.file_names = FileNames {
+            tokens: "Design.global".into(),
+            themes: "Modes.global".into(),
+            typography: "Type".into(),
+            media: "Responsive.global".into(),
+        };
+        cfg.screens.insert(
+            "Desktop".into(),
+            Screen {
+                media: "(width >= 1000px)".into(),
+                modes: BTreeMap::new(),
+            },
+        );
+        for lowercase in [false, true] {
+            cfg.lowercase_names = lowercase;
+            let output = generate(&fixture(), &cfg).unwrap();
+            assert_eq!(
+                output.keys().map(String::as_str).collect::<Vec<_>>(),
+                [
+                    "Design.global.gen.xcss",
+                    "Desktop-Responsive.global.gen.xcss",
+                    "Modes.global.gen.xcss",
+                    "Type.gen.xcss",
+                    "tablet-Responsive.global.gen.xcss"
+                ]
+            );
+            assert!(output["Design.global.gen.xcss"].contains(if lowercase {
+                "--spacing-base:"
+            } else {
+                "--Spacing-Base:"
+            }));
+            assert!(output["tablet-Responsive.global.gen.xcss"].contains("@media"));
+        }
+    }
+
+    #[test]
+    fn invalid_filename_configuration_is_rejected() {
+        for value in [
+            serde_json::json!(null),
+            serde_json::json!([]),
+            serde_json::json!("tokens"),
+            serde_json::json!({"unknown":"x"}),
+            serde_json::json!({"tokens":null}),
+            serde_json::json!({"media":123}),
+        ] {
+            assert!(
+                serde_json::from_value::<Config>(
+                    serde_json::json!({"output":"generated","fileNames":value})
+                )
+                .is_err()
+            );
+        }
+        for field in ["tokens", "themes", "typography", "media"] {
+            for base in [
+                "",
+                " ",
+                " tokens",
+                "tokens ",
+                ".",
+                "..",
+                "../tokens",
+                "dir/tokens",
+                r"dir\tokens",
+                "C:tokens",
+                "bad\0name",
+                "bad\nname",
+                "bad<name",
+                "bad>name",
+                "bad\"name",
+                "bad|name",
+                "bad?name",
+                "bad*name",
+                "CON",
+                "nul.global",
+                "LPT1",
+                "COM9",
+                "com¹",
+                "CONOUT$",
+            ] {
+                let mut value = serde_json::json!({"output":"generated","fileNames":{}});
+                value["fileNames"][field] = base.into();
+                let cfg: Config = serde_json::from_value(value).unwrap();
+                let error = generate(&fixture(), &cfg).unwrap_err();
+                assert!(
+                    error.contains(&format!("fileNames.{field}")),
+                    "{base:?}: {error}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn generated_filename_collisions_are_rejected() {
+        for (tokens, themes) in [
+            ("themes", "themes"),
+            ("TYPE", "Type"),
+            ("tablet-media", "themes"),
+            ("TYPOGRAPHY", "themes"),
+        ] {
+            let mut cfg = config();
+            cfg.file_names.tokens = tokens.into();
+            cfg.file_names.themes = themes.into();
+            assert!(
+                generate(&fixture(), &cfg)
+                    .unwrap_err()
+                    .contains("filename collision")
+            );
+        }
+        let mut cfg = config();
+        cfg.screens.insert(
+            "Tablet".into(),
+            Screen {
+                media: "(width < 1000px)".into(),
+                modes: BTreeMap::new(),
+            },
+        );
+        assert!(
+            generate(&fixture(), &cfg)
+                .unwrap_err()
+                .contains("filename collision")
+        );
+    }
+
+    #[test]
     fn update_swaps_names_and_preserves_deleted_references() {
         let root = std::env::temp_dir().join(format!("xcss-update-{}", std::process::id()));
         fs::create_dir_all(root.join("src")).unwrap();
@@ -820,8 +1064,8 @@ mod tests {
     #[test]
     fn generates_modes_aliases_and_typography() {
         let output = generate(&fixture(), &config()).unwrap();
-        assert!(output["globals.gen.xcss"].contains("--Spacing-Base: 16px;"));
-        assert!(output["globals.gen.xcss"].contains("--Spacing-Alias: var(--Spacing-Base);"));
+        assert!(output["tokens.gen.xcss"].contains("--Spacing-Base: 16px;"));
+        assert!(output["tokens.gen.xcss"].contains("--Spacing-Alias: var(--Spacing-Base);"));
         assert!(output["tablet-media.gen.xcss"].contains("--Spacing-Base: 8px;"));
         assert!(!output["tablet-media.gen.xcss"].contains("--Spacing-Alias:"));
         assert!(output["themes.gen.xcss"].contains("[data-theme=\"compact\"]"));
@@ -860,7 +1104,7 @@ mod tests {
         let mut cfg = config();
         cfg.units.exact.insert("Spacing/Base".into(), "".into());
         assert!(
-            generate(&fixture(), &cfg).unwrap()["globals.gen.xcss"].contains("--Spacing-Base: 16;")
+            generate(&fixture(), &cfg).unwrap()["tokens.gen.xcss"].contains("--Spacing-Base: 16;")
         );
     }
 
@@ -879,8 +1123,8 @@ mod tests {
                     serde_json::json!({"r":1,"g":0.5,"b":0,"a":alpha});
             }
             let output = generate(&snapshot, &config()).unwrap();
-            assert!(output["globals.gen.xcss"].contains(&format!("--Spacing-Base: {expected};")));
-            assert!(output["globals.gen.xcss"].contains("--Spacing-Alias: var(--Spacing-Base);"));
+            assert!(output["tokens.gen.xcss"].contains(&format!("--Spacing-Base: {expected};")));
+            assert!(output["tokens.gen.xcss"].contains("--Spacing-Alias: var(--Spacing-Base);"));
         }
         for channel in ["r", "g", "b", "a"] {
             for invalid in [
@@ -920,19 +1164,19 @@ mod tests {
             let mut snapshot = fixture();
             snapshot["variables"][0]["valuesByMode"]["base"] = value.into();
             assert!(
-                generate(&snapshot, &cfg).unwrap()["globals.gen.xcss"]
+                generate(&snapshot, &cfg).unwrap()["tokens.gen.xcss"]
                     .contains(&format!("--Spacing-Base: {expected};"))
             );
         }
         cfg.units.prefix.insert("Spacing/".into(), "rem".into());
         cfg.units.prefix.insert("Spacing/B".into(), "em".into());
         assert!(
-            generate(&fixture(), &cfg).unwrap()["globals.gen.xcss"]
+            generate(&fixture(), &cfg).unwrap()["tokens.gen.xcss"]
                 .contains("--Spacing-Base: 16em;")
         );
         cfg.units.exact.insert("Spacing/Base".into(), "".into());
         assert!(
-            generate(&fixture(), &cfg).unwrap()["globals.gen.xcss"].contains("--Spacing-Base: 16;")
+            generate(&fixture(), &cfg).unwrap()["tokens.gen.xcss"].contains("--Spacing-Base: 16;")
         );
     }
 
@@ -965,8 +1209,8 @@ mod tests {
             } else {
                 ("Spacing-Base", "Heading-Large")
             };
-            assert!(output["globals.gen.xcss"].contains(&format!("--{variable}: 16px;")));
-            assert!(output["globals.gen.xcss"].contains(&format!("var(--{variable})")));
+            assert!(output["tokens.gen.xcss"].contains(&format!("--{variable}: 16px;")));
+            assert!(output["tokens.gen.xcss"].contains(&format!("var(--{variable})")));
             assert!(output["typography.gen.xcss"].contains(&format!("@util {utility}")));
             assert!(
                 output["typography.gen.xcss"].contains(&format!("font-size: var(--{variable});"))

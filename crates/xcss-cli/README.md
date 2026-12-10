@@ -19,6 +19,12 @@ Create `xcss.config.json` in the project root:
   "cross-figma": {
     "output": "./src/figma",
     "lowercaseNames": false,
+    "fileNames": {
+      "tokens": "tokens",
+      "themes": "themes",
+      "typography": "typography",
+      "media": "media"
+    },
     "screens": {
       "tablet": {
         "media": "(width >= 768px) and (width < 1024px)",
@@ -38,11 +44,27 @@ Create `xcss.config.json` in the project root:
 ```
 
 Collection and mode names match exactly. Collection defaults populate
-`globals.gen.xcss`; mapped modes generate changed custom properties in
+`tokens.gen.xcss`; mapped modes generate changed custom properties in
 `tablet-media.gen.xcss` and `[data-theme="..."]` selectors in `themes.gen.xcss`.
 The theme file is emitted only when the `themes` map is nonempty. Themes and
 screens are independent. Unmapped modes produce warnings.
 `typography.gen.xcss` contains a utility per text style, separated by a blank line.
+
+The optional `fileNames` object configures base names; the example shows all
+defaults. Each omitted field keeps its default. The fixed `.gen.xcss` suffix is
+appended to each base, and screen files use `<screen>-<media>.gen.xcss`. For
+example, `"media": "responsive"` produces `tablet-responsive.gen.xcss`.
+Names preserve their configured case independently of `lowercaseNames`. Dotted
+bases are allowed: `"tokens": "tokens.global"` produces `tokens.global.gen.xcss`,
+which XCSS discovers automatically as a global file.
+Bases must be nonempty filenames without leading/trailing whitespace, directory
+separators, control characters, or Windows-invalid characters and reserved device
+names. Unknown fields and case-insensitive output filename collisions fail before
+any files are written. These settings apply to import, receive, and update.
+
+The default token filename was previously `globals.gen.xcss`. Update application
+imports to `tokens.gen.xcss` and remove the old file manually, or set
+`"fileNames": { "tokens": "globals" }` to retain the previous filename.
 
 Output paths are relative to the project root. Files are overwritten, but obsolete
 files are not deleted. Import the generated files from your application stylesheet

@@ -775,13 +775,13 @@ fn cross_figma_import_overwrites_and_preserves_outputs_on_invalid_input() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    let globals = root.join("src/figma/globals.gen.xcss");
+    let globals = root.join("src/figma/tokens.gen.xcss");
     fs::write(&globals, "old").unwrap();
     assert!(run().status.success());
     assert_eq!(fs::read_to_string(&globals).unwrap(), ":root {\n}\n");
     assert!(!root.join("src/figma/themes.xcss").exists());
     assert!(!root.join("src/figma/themes.gen.xcss").exists());
-    fs::write(root.join("entry.xcss"),"@import './src/figma/globals.gen.xcss'; @import { Body } from './src/figma/typography.gen.xcss'; .body { @:Body; }").unwrap();
+    fs::write(root.join("entry.xcss"),"@import './src/figma/tokens.gen.xcss'; @import { Body } from './src/figma/typography.gen.xcss'; .body { @:Body; }").unwrap();
     let compile = Command::new(env!("CARGO_BIN_EXE_xcss"))
         .current_dir(&root)
         .args(["compile", "entry.xcss", "--output", "out.css"])
@@ -803,7 +803,7 @@ fn cross_figma_import_overwrites_and_preserves_outputs_on_invalid_input() {
         fs::read_to_string(&themes).unwrap(),
         "[data-theme=\"Dark\"] {\n}\n"
     );
-    fs::write(root.join("entry.xcss"),"@import './src/figma/globals.gen.xcss'; @import './src/figma/themes.gen.xcss'; @import { Body } from './src/figma/typography.gen.xcss'; .body { @:Body; }").unwrap();
+    fs::write(root.join("entry.xcss"),"@import './src/figma/tokens.gen.xcss'; @import './src/figma/themes.gen.xcss'; @import { Body } from './src/figma/typography.gen.xcss'; .body { @:Body; }").unwrap();
     let compile = Command::new(env!("CARGO_BIN_EXE_xcss"))
         .current_dir(&root)
         .args(["compile", "entry.xcss", "--output", "out.css"])
@@ -835,6 +835,133 @@ fn cross_figma_import_overwrites_and_preserves_outputs_on_invalid_input() {
 }
 
 #[test]
+fn cross_figma_custom_filenames_apply_to_import_update_and_compile() {
+    let root = sandbox();
+    let mut config = serde_json::json!({"cross-figma": {
+        "output":"src/figma",
+        "fileNames":{"tokens":"Design.global","themes":"Modes.global","typography":"Type","media":"responsive.global"},
+        "screens":{"tablet":{"media":"(width < 1000px)","modes":{}}},
+        "themes":{"dark":{"modes":{}}}
+    }});
+    let config_path = root.join("xcss.config.json");
+    fs::write(&config_path, config.to_string()).unwrap();
+    let mut snapshot = serde_json::json!({"format":"crossfigma.snapshot","version":1,
+        "collections":[{"id":"c","name":"Tokens","defaultModeId":"base","modes":[{"modeId":"base","name":"Base"}]}],
+        "variables":[{"id":"v","name":"Width","variableCollectionId":"c","resolvedType":"FLOAT","valuesByMode":{"base":16}}],
+        "styles":{"text":[{"name":"Body","fontSize":16}]}
+    });
+    fs::write(root.join("snapshot.json"), snapshot.to_string()).unwrap();
+    let run = |args: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_xcss"))
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap();
+        result
+    };
+    let imported = run(&["cross-figma", "import", "snapshot.json"]);
+    assert!(
+        imported.status.success(),
+        "{}",
+        String::from_utf8_lossy(&imported.stderr)
+    );
+    for file in [
+        "Design.global.gen.xcss",
+        "Modes.global.gen.xcss",
+        "Type.gen.xcss",
+        "tablet-responsive.global.gen.xcss",
+    ] {
+        assert!(root.join("src/figma").join(file).exists(), "{file}");
+    }
+    assert!(!root.join("src/figma/tokens.gen.xcss").exists());
+    let source = "@import './src/figma/Design.global.gen.xcss'; @import { Body } from './src/figma/Type.gen.xcss'; .body { width: --Width; @:Body; }";
+    fs::write(root.join("entry.xcss"), source).unwrap();
+    let compiled = run(&["compile", "entry.xcss", "--output", "out.css"]);
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    assert!(
+        fs::read_to_string(root.join("out.css"))
+            .unwrap()
+            .contains("--Width: 16px")
+    );
+
+    // Filename changes preserve obsolete outputs and application imports.
+    config["cross-figma"]["fileNames"]["tokens"] = "Next.global".into();
+    fs::write(&config_path, config.to_string()).unwrap();
+    let updated = run(&["cross-figma", "update", "snapshot.json"]);
+    assert!(
+        updated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&updated.stderr)
+    );
+    assert!(root.join("src/figma/Next.global.gen.xcss").exists());
+    assert!(root.join("src/figma/Design.global.gen.xcss").exists());
+    assert_eq!(fs::read_to_string(root.join("entry.xcss")).unwrap(), source);
+    fs::remove_file(root.join("src/figma/Design.global.gen.xcss")).unwrap();
+    fs::write(
+        root.join("entry.xcss"),
+        source.replace("Design.global", "Next.global"),
+    )
+    .unwrap();
+    snapshot["variables"][0]["name"] = "Size".into();
+    fs::write(root.join("snapshot.json"), snapshot.to_string()).unwrap();
+    let updated = run(&["cross-figma", "update", "snapshot.json"]);
+    assert!(
+        updated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&updated.stderr)
+    );
+    assert!(
+        fs::read_to_string(root.join("entry.xcss"))
+            .unwrap()
+            .contains("width: --Size;")
+    );
+    let compiled = run(&["compile", "entry.xcss", "--output", "out.css"]);
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    assert!(
+        fs::read_to_string(root.join("out.css"))
+            .unwrap()
+            .contains("--Size: 16px")
+    );
+
+    let output = root.join("src/figma");
+    let before = fs::read_dir(&output)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            (path.clone(), fs::read(path).unwrap())
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let consumer = fs::read(root.join("entry.xcss")).unwrap();
+    for invalid in [
+        serde_json::json!({"tokens":"../escape"}),
+        serde_json::json!({"tokens":"TYPE","typography":"Type"}),
+        serde_json::json!({"tokens":"tablet-media"}),
+        serde_json::json!({"tokens":42}),
+    ] {
+        config["cross-figma"]["fileNames"] = invalid;
+        fs::write(&config_path, config.to_string()).unwrap();
+        for command in ["import", "update"] {
+            let result = run(&["cross-figma", command, "snapshot.json"]);
+            assert!(!result.status.success());
+            for (path, bytes) in &before {
+                assert_eq!(fs::read(path).unwrap(), *bytes);
+            }
+            assert_eq!(fs::read_dir(&output).unwrap().count(), before.len());
+            assert_eq!(fs::read(root.join("entry.xcss")).unwrap(), consumer);
+        }
+    }
+    assert!(!root.join("src/escape.gen.xcss").exists());
+}
+
+#[test]
 fn cross_figma_receiver_contract() {
     use std::io::{Read, Write};
     use std::net::TcpStream;
@@ -842,7 +969,7 @@ fn cross_figma_receiver_contract() {
     let root = sandbox();
     fs::write(
         root.join("xcss.config.json"),
-        r#"{"cross-figma":{"output":"generated"}}"#,
+        r#"{"cross-figma":{"output":"generated","fileNames":{"tokens":"received.global"}}}"#,
     )
     .unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_xcss"))
@@ -896,7 +1023,7 @@ fn cross_figma_receiver_contract() {
     assert!(send("POST", "/design-tokens", "{}").contains("400"));
     let body = r#"{"format":"crossfigma.snapshot","version":1,"collections":[],"variables":[],"styles":{"text":[]}}"#;
     assert!(send("POST", "/design-tokens", body).contains("200 OK"));
-    assert!(root.join("generated/globals.gen.xcss").exists());
+    assert!(root.join("generated/received.global.gen.xcss").exists());
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(status) = cleanup.0.try_wait().unwrap() {
