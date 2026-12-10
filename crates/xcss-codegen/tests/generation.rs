@@ -1272,9 +1272,9 @@ fn function_expansion_is_bounded_and_maps_keep_argument_origins() {
 }
 
 #[test]
-fn global_files_and_inline_annotations_emit_mapped_css_in_order() {
+fn generated_global_files_and_inline_annotations_emit_mapped_css_in_order() {
     let mut host = AnalysisHost::new();
-    host.set_file(id("a-reset.global.xcss"), 1, ":root { --theme: red; } .reset { margin: 0; } @keyframes spin { to { rotate: 1turn; } } .reset { animation: spin 1s; }").unwrap();
+    host.set_file(id("a-reset.global.gen.xcss"), 1, ":root { --theme: red; } .reset { margin: 0; } @keyframes spin { to { rotate: 1turn; } } .reset { animation: spin 1s; }").unwrap();
     host.set_file(id("z-theme.global.xcss"), 1, ":root { --theme: blue; }")
         .unwrap();
     host.set_file(id("box.xcss"), 1, ".box { --raw: 1px; width: (--width as length); transition: width (--duration as time) linear; color: --theme; }").unwrap();
@@ -1308,6 +1308,6 @@ fn global_files_and_inline_annotations_emit_mapped_css_in_order() {
     assert_eq!(module.css_vars["width"], "--width");
     assert!(!module.css_vars.contains_key("theme"));
     assert!(module.css.find(".reset").unwrap() < module.css.find(".box_").unwrap());
-    assert!(module.source_map.contains("a-reset.global.xcss"));
+    assert!(module.source_map.contains("a-reset.global.gen.xcss"));
     assert!(module.source_map.contains("box.xcss"));
 }

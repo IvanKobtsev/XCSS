@@ -155,7 +155,8 @@ Migration: replace `import { styles, cssVars }` with `import styles`, and
 
 ## Global styles
 
-Files ending in `.global.xcss` load automatically before module CSS, in sorted
+XCSS files with `.global.` anywhere in the filename, such as `theme.global.xcss`
+or `vars.global.gen.xcss`, load automatically before module CSS, in sorted
 project-relative path order. No TSX import is required. Their class and keyframe
 names remain unchanged; `@vars` names still receive suffixes. Ordinary variables
 on `:root` become project-wide variables and stay out of module `xVars` aliases.

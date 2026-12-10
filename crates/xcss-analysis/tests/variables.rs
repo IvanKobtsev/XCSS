@@ -11,7 +11,7 @@ fn visible_names_include_other_uses_but_exclude_the_reference_being_edited() {
         "@vars { --scoped = 1px; } .a { width: --external; height: --external; color: --partial; }";
     host.set_file(id("a.xcss"), 1, source).unwrap();
     host.set_file(
-        id("theme.global.xcss"),
+        id("theme.global.gen.xcss"),
         1,
         ":root { --brand: red; } @vars { --private = 1px; }",
     )

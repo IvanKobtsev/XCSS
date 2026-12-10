@@ -4,7 +4,7 @@ import { basename, dirname, join, posix, relative, resolve as resolvePath } from
 import { Compiler, inspect } from '@cross-css/native'
 import type { NativeArtifact, NativeClassUsagePlan, NativeCompilation } from '@cross-css/native'
 import { normalizePath, type Plugin, type ModuleNode, type ViteDevServer } from 'vite'
-import { createCssId, createVirtualId, cssAssetUrls, isCrossCssId, parseVirtualId } from './internal.js'
+import { createCssId, createVirtualId, cssAssetUrls, isCrossCssId, isGlobalXcssId, parseVirtualId } from './internal.js'
 import { constantsImports, constantsImportTransform, defaultXcssImports, hasIntrinsicXVars } from './connection.js'
 import { classProject } from './class-project.js'
 import { transformSolid } from './solid-transform.js'
@@ -37,7 +37,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
   const idFor = (path: string) => normalizePath(relative(root, path))
   const fileFor = (id: string) => normalizePath(resolvePath(root, id))
   const globalCssId = () => normalizePath(join(root, '__xcss_globals__.css'))
-  const globalImport = () => [...sources.keys()].some(id => id.toLowerCase().endsWith('.global.xcss')) ? 'import ' + JSON.stringify(globalCssId()) + ';\n' : ''
+  const globalImport = () => [...sources.keys()].some(isGlobalXcssId) ? 'import ' + JSON.stringify(globalCssId()) + ';\n' : ''
   const utilityCssId = () => normalizePath(join(root, '__xcss_utils.css'))
   const layerCssId = () => normalizePath(join(root, '__xcss_layers.css'))
   const invalidate = (server: ViteDevServer) => {
@@ -146,6 +146,10 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
     },
     async transform(code, id) {
       if (!/\.[cm]?[jt]sx?$/i.test(id)) return
+      // Runtime modules must not import project CSS: Vite's CSS modules import
+      // its HMR client, so injecting globals into that client creates a cycle.
+      const path = normalizePath(id)
+      if (path.startsWith('\0') || path.startsWith('/@vite/') || path.includes('/node_modules/')) return
       jsxModules.add(id)
       await ensureSynchronized()
       reportSharedWarnings(warning => this.warn(warning))
@@ -370,7 +374,7 @@ export default function xcss(framework: 'react' | 'solid' = 'react'): Plugin {
         for (const dependency of module.stylesheetDependencies) visit(dependency)
         imports.push('import ' + JSON.stringify(createCssId(fileFor(moduleId))) + ';')
       }
-      if (!entry.toLowerCase().endsWith('.global.xcss')) visit(entry)
+      if (!isGlobalXcssId(entry)) visit(entry)
       else imports.push(globalImport())
       const dictionary = (values: Record<string, string>) => 'JSON.parse(' + JSON.stringify(JSON.stringify(values)) + ')'
       return {

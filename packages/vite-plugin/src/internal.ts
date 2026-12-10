@@ -19,6 +19,10 @@ export function cssAssetUrls(css: string): Array<{ start: number; end: number; u
 }
 export interface VirtualXcssId { id: string; sourcePath: string; kind: 'module' | 'css' | 'bundle' | 'constants'; mode: 'module' | 'inline' | 'url' }
 export function isCrossCssId(id: string): boolean { return /\.xcss$/i.test(id.split('?', 1)[0]) }
+export function isGlobalXcssId(id: string): boolean {
+  const name = id.split('?', 1)[0].split(/[\\/]/).pop()!.toLowerCase()
+  return name.endsWith('.xcss') && name.includes('.global.')
+}
 export function createVirtualId(resolvedId: string): VirtualXcssId | null {
   const [path, query = ''] = resolvedId.split('?')
   if (!isCrossCssId(path)) return null

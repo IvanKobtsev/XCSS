@@ -334,6 +334,8 @@ are now exported automatically, including formerly private declarations.
 ## Global files and variables
 
 Name application-wide styles `reset.global.xcss` or `theme.global.xcss`.
+The `.global.` marker can appear anywhere in an XCSS filename, including
+`vars.global.gen.xcss`; matching is case-insensitive and ignores directory names.
 Vite and CLI compilation discover these files within the project scan, without
 TSX imports. Files are emitted once in normalized project-relative path order,
 before module styles. Use filename prefixes or CSS layers to control precedence.

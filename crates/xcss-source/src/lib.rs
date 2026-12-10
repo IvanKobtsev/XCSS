@@ -83,7 +83,9 @@ pub struct FileId(pub String);
 
 impl FileId {
     pub fn is_global(&self) -> bool {
-        self.0.to_ascii_lowercase().ends_with(".global.xcss")
+        let name = self.0.rsplit(['/', '\\']).next().unwrap_or_default();
+        let name = name.to_ascii_lowercase();
+        name.ends_with(".xcss") && name.contains(".global.")
     }
 }
 
@@ -206,6 +208,28 @@ impl SourceFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn global_marker_can_precede_other_filename_segments() {
+        for path in [
+            "vars.global.xcss",
+            "vars.global.gen.xcss",
+            "src/vars.gen.global.extra.xcss",
+            r"C:\project\VARS.GLOBAL.GEN.XCSS",
+        ] {
+            assert!(FileId(path.into()).is_global(), "{path}");
+        }
+        for path in [
+            "vars.xcss",
+            "vars.globalish.gen.xcss",
+            "vars.global.gen.css",
+            "vars.global.xcss.bak",
+            "src.global.gen/vars.xcss",
+            r"C:\project.global.gen\vars.xcss",
+        ] {
+            assert!(!FileId(path.into()).is_global(), "{path}");
+        }
+    }
+
     #[test]
     fn unicode_positions() {
         let file = SourceFile::new(FileId("a".into()), 1, "é😀\r\nx");

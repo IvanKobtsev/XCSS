@@ -3,9 +3,23 @@ import { dirname, join } from 'node:path'
 import { normalizePath } from 'vite'
 import { describe, expect, it, vi } from 'vitest'
 import xcss from '../src/index.js'
-import { createVirtualId, createCssId, cssAssetUrls, parseVirtualId } from '../src/internal.js'
+import { createVirtualId, createCssId, cssAssetUrls, isGlobalXcssId, parseVirtualId } from '../src/internal.js'
 import { compilerTimeout } from './integration-timeouts.js'
 describe('virtual XCSS ids', () => {
+ it.each([
+  ['vars.global.xcss', true],
+  ['vars.global.gen.xcss', true],
+  ['src/vars.gen.global.extra.xcss', true],
+  ['C:\\project\\VARS.GLOBAL.GEN.XCSS', true],
+  ['vars.xcss', false],
+  ['vars.globalish.gen.xcss', false],
+  ['vars.global.gen.css', false],
+  ['vars.global.xcss.bak', false],
+  ['src.global.gen/vars.xcss', false],
+  ['C:\\project.global.gen\\vars.xcss', false],
+ ])('recognizes the global filename marker in %s', (path, expected) => {
+  expect(isGlobalXcssId(path)).toBe(expected)
+ })
  it('finds real asset URLs while preserving strings, comments, and CSS escapes',()=>{
   const css=String.raw`.a { content: "url(fake.svg)"; /* url(comment.svg) */ background: url("a\20 b.svg?q=1#part"); mask: url(icon.svg); }`
   const urls=cssAssetUrls(css)
