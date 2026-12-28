@@ -746,7 +746,8 @@ impl ParseResult {
                 } else {
                     ValueKind::Group(children)
                 }
-            } else if token.kind == TokenKind::Word
+            } else if text != "-"
+                && token.kind == TokenKind::Word
                 && tokens.get(*cursor + 1).is_some_and(|next| {
                     self.token_text(next) == "(" && next.range.start == token.range.end
                 })

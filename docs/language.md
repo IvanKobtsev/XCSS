@@ -168,6 +168,21 @@ properties remain global. Dynamic values have unknown types, not type errors.
 Mutable Sass variables, interpolation, module directives, mixins and control
 flow are rejected. CSS Modules classes are local unless marked `:global`.
 
+Use a leading minus to negate a constant. Wrap a CSS variable in parentheses
+so the minus is distinct from the two hyphens in its name.
+
+```xcss
+$gap = 5px;
+.box {
+  right: -$gap;       // -5px
+  left: -(--gap);     // calc(var(--gap) * -1)
+}
+```
+
+XCSS multiplies the operand by `-1` inside `calc()`. The CSS printer can
+simplify constant results. Both `---gap` and `- --gap` are errors in value
+expressions. Use `var(---gap)` to read a property actually named `---gap`.
+
 ## Functions
 
 Functions return one value expression and expand at compile time:

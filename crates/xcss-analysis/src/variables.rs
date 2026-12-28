@@ -101,6 +101,49 @@ struct Raw {
     constraints: Vec<(Location, ValueType)>,
     annotations: Vec<(Location, ValueType)>,
 }
+fn validate_negation(db: &mut Database, parse: &ParseResult, value: &Value) {
+    for parent in value.descendants() {
+        let parts = match &parent.kind {
+            ValueKind::Sequence(parts) | ValueKind::Group(parts) => parts,
+            ValueKind::Function { name, arguments } if !name.eq_ignore_ascii_case("url") => {
+                arguments
+            }
+            _ => continue,
+        };
+        for (i, part) in parts.iter().enumerate() {
+            let ValueKind::CustomProperty(name) = &part.kind else {
+                continue;
+            };
+            if i == 0
+                && matches!(&parent.kind, ValueKind::Function { name, .. } if name.eq_ignore_ascii_case("var"))
+            {
+                continue;
+            }
+            let (range, variable) = if parse.slice(part.range).starts_with("---") {
+                (part.range, &name[1..])
+            } else if i > 0
+                && matches!(parts[i - 1].kind, ValueKind::Operator('-'))
+                && (i == 1
+                    || matches!(parts[i - 2].kind, ValueKind::Operator(_))
+                    || parse.slice(parts[i - 2].range) == ",")
+            {
+                (
+                    TextRange::new(parts[i - 1].range.start, part.range.end),
+                    name.as_str(),
+                )
+            } else {
+                continue;
+            };
+            db.error(
+                "syntax.variable-negation",
+                &parse.source.id,
+                range,
+                format!("Wrap the CSS variable in parentheses to negate it. Use -({variable})"),
+            );
+        }
+    }
+}
+
 pub(super) fn analyze(db: &mut Database) {
     let parsed: Vec<_> = db.files.values().cloned().collect();
     let mut globals = BTreeSet::new();
@@ -136,6 +179,7 @@ pub(super) fn analyze(db: &mut Database) {
                 }
             }
             for value in parse.values(node) {
+                validate_negation(db, &parse, &value);
                 let mut found = vec![];
                 uses(&value, &mut found);
                 for (name, range, hole, annotation) in found {

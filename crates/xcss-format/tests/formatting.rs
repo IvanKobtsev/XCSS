@@ -16,6 +16,18 @@ fn formatted(source: &str, options: &FormatOptions) -> String {
     text
 }
 #[test]
+fn unary_negation() {
+    let css = formatted(
+        ".a { right: -$gap; left: -(--gap); }",
+        &FormatOptions::default(),
+    );
+    assert!(
+        css.contains("right: -$gap;") && css.contains("left: -(--gap);"),
+        "{css}"
+    );
+}
+
+#[test]
 fn css_layout() {
     assert_eq!(
         formatted(

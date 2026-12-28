@@ -990,6 +990,58 @@ fn expansion_depth_is_bounded() {
 }
 
 #[test]
+fn unary_negation() {
+    let source = "$gap = 5px; $sum = $gap + 2px; @vars { --local = 1px; }
+        .a { right: -$gap; left: -(--Some-Spacing-1); top: -$sum; bottom: -(--local);
+             --constant: -$gap; --ratio: 10px / -(--factor); --offset: calc(100% - --gap);
+             transform: translateX(-(--shift)); margin-left: -5px;
+             --math: calc(100% + -(--shift)); padding-left: 10px - $gap;
+             ---real: 1px; width: var(---real); }";
+    let result = compile(&[("a.xcss", source)], "a.xcss", &[]).unwrap();
+    let module = &result.modules[0];
+    let css = &module.css;
+    for expected in [
+        "right: -5px",
+        "left: calc(var(--Some-Spacing-1) * -1)",
+        "top: -7px",
+        "--constant: calc(5px * -1)",
+        "--ratio: calc(10px / (var(--factor) * -1))",
+        "--offset: calc(100% - var(--gap))",
+        "translateX(calc(var(--shift) * -1))",
+        "--math: calc(100% + (var(--shift) * -1))",
+        "padding-left: 5px",
+        "margin-left: -5px",
+        "width: var(---real)",
+    ] {
+        assert!(css.contains(expected), "missing {expected} in {css}");
+    }
+    assert!(
+        css.contains(&format!(
+            "bottom: calc(var({}) * -1)",
+            module.custom_properties["--local"]
+        )),
+        "{css}"
+    );
+}
+
+#[test]
+fn unary_negation_requires_grouped_variables() {
+    for value in [
+        "---gap",
+        "- --gap",
+        "calc(2 * - --gap)",
+        "min(1px, - --gap)",
+    ] {
+        let source = format!(".a {{ right: {value}; }}");
+        let errors = compile(&[("a.xcss", &source)], "a.xcss", &[]).unwrap_err();
+        assert!(
+            errors.iter().any(|d| d.code == "syntax.variable-negation"),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn arithmetic_respects_slash_separators_and_content_directive_comments() {
     let result=compile(&[("a.xcss",".a { background-size: --size * 2; border-radius: --radius + 2px; font: 12px / 1.5 serif; color: rgb(1 2 3 / .5); width: min(100% - --gap, --size * 2); } .a::before { content: preserve; /* supplied elsewhere */ }")],"a.xcss",&[]).unwrap();
     let css = &result.modules[0].css;

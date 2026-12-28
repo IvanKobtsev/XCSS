@@ -189,7 +189,8 @@ pub(super) fn render(
                 out.push("calc(", &origin);
             }
             let mut cursor = value.range.start + usize::from(group);
-            for part in parts {
+            let mut iter = parts.iter().enumerate().peekable();
+            while let Some((index, part)) = iter.next() {
                 if part.range.start >= cursor {
                     out.push(
                         &without_line_comments(&parse.source.text()[cursor..part.range.start]),
@@ -199,16 +200,40 @@ pub(super) fn render(
                         },
                     );
                 }
-                out.append(&render(
-                    lower,
-                    parse,
-                    part,
-                    frame,
-                    Context {
-                        math: context.math || calc,
-                        ..context
-                    },
-                )?);
+                let inner = Context {
+                    math: context.math || calc,
+                    ..context
+                };
+                // A negated operand is a product. Keep it together even after division.
+                if matches!(part.kind, ValueKind::Operator('-'))
+                    && (index == 0 || matches!(parts[index - 1].kind, ValueKind::Operator(_)))
+                    && let Some((_, operand)) = iter.next_if(|(_, next)| {
+                        matches!(
+                            next.kind,
+                            ValueKind::Parameter(_)
+                                | ValueKind::Group(_)
+                                | ValueKind::Annotation { .. }
+                        )
+                    })
+                {
+                    let minus = Location {
+                        file: origin.file.clone(),
+                        range: part.range,
+                    };
+                    let wrap = parts.len() > 2;
+                    if wrap {
+                        out.push("(", &minus);
+                    }
+                    let target = match &operand.kind {
+                        ValueKind::Group(items) if items.len() == 1 => &items[0],
+                        _ => operand,
+                    };
+                    out.append(&render(lower, parse, target, frame, inner)?);
+                    out.push(if wrap { " * -1)" } else { " * -1" }, &minus);
+                    cursor = operand.range.end;
+                    continue;
+                }
+                out.append(&render(lower, parse, part, frame, inner)?);
                 cursor = part.range.end;
             }
             let end = value.range.end.saturating_sub(usize::from(group));
@@ -225,92 +250,8 @@ pub(super) fn render(
                 out.push(")", &origin);
             }
         }
-        ValueKind::Function { name, arguments } => {
-            let lower_name = name.to_ascii_lowercase();
-            if lower_name == "url" {
-                let raw = parse.slice(value.range);
-                let inside = raw
-                    .find('(')
-                    .map(|i| raw[i + 1..raw.len() - 1].trim())
-                    .unwrap_or("");
-                let quote = inside.starts_with(['\'', '"']);
-                let path = inside.trim_matches(['\'', '"']);
-                let rebased = lower.asset_url(&origin.file, path, value.range)?;
-                out.push(
-                    &format!(
-                        "url({}{}{})",
-                        if quote { "\"" } else { "" },
-                        rebased,
-                        if quote { "\"" } else { "" }
-                    ),
-                    &origin,
-                );
-            } else {
-                out.push(&format!("{name}("), &origin);
-                let start = parse.slice(value.range).find('(').unwrap() + value.range.start + 1;
-                let mut cursor = start;
-                let mut first_argument = true;
-                // Group each comma-separated function argument so arithmetic gets its own calc().
-                let end = value.range.end.saturating_sub(1);
-                for (index, range) in parse
-                    .split_ranges(TextRange::new(start, end), ",")
-                    .into_iter()
-                    .enumerate()
-                {
-                    if index > 0 {
-                        out.push(",", &origin);
-                    }
-                    let arg = parse.value(range);
-                    let math = context.math
-                        || matches!(
-                            lower_name.as_str(),
-                            "calc"
-                                | "min"
-                                | "max"
-                                | "clamp"
-                                | "round"
-                                | "mod"
-                                | "rem"
-                                | "abs"
-                                | "sign"
-                                | "sin"
-                                | "cos"
-                                | "tan"
-                                | "sqrt"
-                                | "pow"
-                                | "hypot"
-                        );
-                    let is_var = lower_name == "var" && first_argument;
-                    out.append(&render(
-                        lower,
-                        parse,
-                        &arg,
-                        frame,
-                        Context {
-                            name: is_var,
-                            arithmetic: context.arithmetic
-                                && !matches!(
-                                    lower_name.as_str(),
-                                    "rgb"
-                                        | "rgba"
-                                        | "hsl"
-                                        | "hsla"
-                                        | "hwb"
-                                        | "lab"
-                                        | "lch"
-                                        | "oklab"
-                                        | "oklch"
-                                        | "color"
-                                ),
-                            math,
-                        },
-                    )?);
-                    first_argument = false;
-                    cursor = range.end;
-                }
-                let _ = (arguments, cursor);
-                out.push(")", &origin);
-            }
+        ValueKind::Function { name, .. } => {
+            return render_css_function(lower, parse, origin, frame, context, name);
         }
         _ => {
             let global = lower
@@ -327,6 +268,98 @@ pub(super) fn render(
                 out.push(parse.slice(value.range), &origin);
             }
         }
+    }
+    Ok(out)
+}
+
+fn render_css_function(
+    lower: &mut Lowerer<'_>,
+    parse: &ParseResult,
+    origin: Location,
+    frame: &Frame,
+    context: Context,
+    name: &str,
+) -> Result<Mapped, Vec<Diagnostic>> {
+    let mut out = Mapped::default();
+    let lower_name = name.to_ascii_lowercase();
+    if lower_name == "url" {
+        let raw = parse.slice(origin.range);
+        let inside = raw
+            .find('(')
+            .map(|i| raw[i + 1..raw.len() - 1].trim())
+            .unwrap_or("");
+        let quote = inside.starts_with(['\'', '"']);
+        let path = inside.trim_matches(['\'', '"']);
+        let rebased = lower.asset_url(&origin.file, path, origin.range)?;
+        out.push(
+            &format!(
+                "url({}{}{})",
+                if quote { "\"" } else { "" },
+                rebased,
+                if quote { "\"" } else { "" }
+            ),
+            &origin,
+        );
+    } else {
+        out.push(&format!("{name}("), &origin);
+        let start = parse.slice(origin.range).find('(').unwrap() + origin.range.start + 1;
+        // Group each comma-separated function argument so arithmetic gets its own calc().
+        let end = origin.range.end.saturating_sub(1);
+        for (index, range) in parse
+            .split_ranges(TextRange::new(start, end), ",")
+            .into_iter()
+            .enumerate()
+        {
+            if index > 0 {
+                out.push(",", &origin);
+            }
+            let arg = parse.value(range);
+            let math = context.math
+                || matches!(
+                    lower_name.as_str(),
+                    "calc"
+                        | "min"
+                        | "max"
+                        | "clamp"
+                        | "round"
+                        | "mod"
+                        | "rem"
+                        | "abs"
+                        | "sign"
+                        | "sin"
+                        | "cos"
+                        | "tan"
+                        | "sqrt"
+                        | "pow"
+                        | "hypot"
+                );
+            let is_var = lower_name == "var" && index == 0;
+            out.append(&render(
+                lower,
+                parse,
+                &arg,
+                frame,
+                Context {
+                    name: is_var,
+                    arithmetic: context.arithmetic
+                        && !matches!(
+                            lower_name.as_str(),
+                            "rgb"
+                                | "rgba"
+                                | "hsl"
+                                | "hsla"
+                                | "hwb"
+                                | "lab"
+                                | "lch"
+                                | "oklab"
+                                | "oklch"
+                                | "color"
+                        ),
+                    math,
+                },
+            )?);
+        }
+        out.push(")", &origin);
     }
     Ok(out)
 }

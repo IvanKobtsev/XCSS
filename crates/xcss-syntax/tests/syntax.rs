@@ -11,6 +11,18 @@ fn parsed(text: &str) -> xcss_syntax::ParseResult {
 }
 
 #[test]
+fn minus_before_parentheses_is_unary() {
+    use xcss_syntax::ast::ArithmeticKind;
+    let source = "-(--gap)";
+    let p = parsed(source);
+    let value = p.value(xcss_source::TextRange::new(0, source.len()));
+    assert!(matches!(
+        value.arithmetic().unwrap().kind,
+        ArithmeticKind::Unary { operator: '-', .. }
+    ));
+}
+
+#[test]
 fn imported_variants_and_placeholders() {
     let p = parsed(
         "@variants /* export */ Status from './dto.ts' /* alias */ as State; .a { @not-implemented; }",
