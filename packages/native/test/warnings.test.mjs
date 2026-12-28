@@ -9,6 +9,57 @@ const require = createRequire(import.meta.url)
 const { LanguageService } = require('../index.js')
 const { validateCss } = require('../css-validation.cjs')
 
+test('patched WebRef properties check values including scoped functions and ID selectors', () => {
+  const service = new LanguageService()
+  const cases = [
+    ['animation-range-center', 'source 10%, target 2px', 'other 5%'],
+    ['bookmark-label', 'content(text) " title"', 'content(bogus)'],
+    ['link-parameters', 'param(color: red), param(accent-color: blue) !important', 'param(width)'],
+    ['nav-up', '#header', '#123'],
+    ['nav-down', '#footer root', 'footer'],
+    ['nav-left', '#prev current', '#prev somewhere'],
+    ['nav-right', '#next "frame"', '#next "_frame"'],
+  ]
+  for (const [i, [name, valid, invalid]] of cases.entries()) {
+    service.setFile('a.xcss', i + 1, `.a {\n${name}: ${valid};\n${name}: ${invalid};\n}`)
+    const warnings = validateCss(service.cssDeclarations('a.xcss'))
+    assert.deepEqual(warnings.map(w => [w.code, w.range.start.line]), [['XC-501', 2]], name)
+  }
+  service.setFile('params.xcss', 1, `.a {
+    link-parameters: param(--ink type(<color>): red);
+    link-parameters: param(--ink type(<bogus>): red);
+  }`)
+  assert.deepEqual(service.document('params.xcss').diagnostics, [])
+  const params = service.cssDeclarations('params.xcss')
+  assert.deepEqual(params.declarations.map(d => d.checkable), [true, true])
+  assert.deepEqual(validateCss(params).map(w => [w.code, w.range.start.line]), [['XC-501', 2]])
+})
+
+test('WebRef gap rules validate lists and distinguish invalid values from unknown names', () => {
+  const service = new LanguageService()
+  service.setFile('a.xcss', 1, `.a {
+    rule: 1px solid red, 2px dashed blue;
+    row-rule: 1px dotted blue;
+    rule-color: red, blue;
+    rule-width: 1px, 2px;
+    rule-style: dotted, solid;
+    RULE: 30deg solid red;
+    rule-color: 12px;
+    rule-width: blue;
+    rule-style: 3px;
+    row-rule: 20deg;
+    NAV-UP: auto;
+    bookmark-label: content(text);
+    ruule: solid;
+    inset: 0 12px 30deg 40%;
+  }`)
+  const warnings = validateCss(service.cssDeclarations('a.xcss'))
+  assert.deepEqual(warnings.map(w => [w.code, w.range.start.line]), [
+    ['XC-501', 6], ['XC-501', 7], ['XC-501', 8], ['XC-501', 9], ['XC-501', 10],
+    ['XC-500', 13], ['XC-501', 14],
+  ])
+})
+
 test('combined warnings include suppressible unknown at-rules at UTF-16 name ranges', () => {
   const service = new LanguageService()
   service.setFile('a.xcss', 1, '/* 😀 */ @medai screen {}\n// @xcss-ignore xc-505\n@hidden; .empty {}')

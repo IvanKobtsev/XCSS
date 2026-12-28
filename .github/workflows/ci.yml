@@ -29,6 +29,7 @@ jobs:
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm verify-release
       - run: corepack pnpm check:architecture
+      - run: node npm/generate-variable-grammar.mjs --check
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --locked

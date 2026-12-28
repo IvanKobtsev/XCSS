@@ -220,9 +220,23 @@ replace CLI output. CLI names are plain .css, with adjacent .css.map and
 .exports.json artifacts. Native CSS imports and assets remain downstream inputs;
 the generator rebases them according to their origin and output location.
 
-Contextual variable inference uses checked-in Rust grammar tables generated from
-css-tree 3.2.1. Regenerate them with `node npm/generate-variable-grammar.mjs` after
-installing workspace dependencies; `--check` verifies the generated output.
+CSS value validation and contextual variable inference share a grammar based on
+css-tree 3.2.1. The generator adds missing properties from @webref/css 8.8.4
+and updates column-rule and its width, style and color longhands for gap lists.
+It preserves other existing grammars. All 842 WebRef properties currently resolve.
+`npm/webref-patches.mjs` supplies prose-only definitions for navigation and
+animation subjects, selects the scoped `type()` grammar for link parameters,
+and uses WebRef's content list for bookmark labels. When upstream definitions
+replace a patch, the generator warns and gives the upstream grammar precedence.
+Review the patch and rerun the tests before removing it.
+
+Properties with unresolved references or incompatible initial values fall back
+to name recognition only. The native WebRef test flags any such regression.
+
+Run `node npm/generate-variable-grammar.mjs` after installing workspace dependencies
+to regenerate the native package's css-grammar.json and Rust's variable_grammar.rs.
+The `--check` flag verifies both outputs. Generation parses the WebRef syntax,
+checks the merged references and compares sample values against css-tree.
 Upstream licenses are included in `CSS-GRAMMAR-LICENSE` in the analysis crate
 and native packages. Grammar matching is bounded; unsupported or ambiguous
 positions request an explicit inline type annotation.

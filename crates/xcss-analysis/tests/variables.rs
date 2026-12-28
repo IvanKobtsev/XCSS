@@ -95,6 +95,38 @@ fn intersections_annotations_and_unknown_types_warn() {
 }
 
 #[test]
+fn webref_animation_subject_accepts_length_or_percentage() {
+    let mut host = AnalysisHost::new();
+    host.set_file(
+        id("box.xcss"),
+        1,
+        ".box { animation-range-center: source 10%, target --offset; }",
+    )
+    .unwrap();
+    let s = host.snapshot();
+    assert_eq!(
+        s.module_interface(&id("box.xcss")).unwrap().variables["offset"].value_type,
+        ValueType::union([ValueType::named("length"), ValueType::named("percentage")])
+    );
+}
+
+#[test]
+fn webref_gap_rules_infer_types_through_shorthands_and_lists() {
+    let mut host = AnalysisHost::new();
+    host.set_file(id("box.xcss"), 1, ".box { rule: 1px solid --ink; row-rule: --size dashed red; rule-color: red, --accent; rule-width: --weight; }").unwrap();
+    let s = host.snapshot();
+    let variables = &s.module_interface(&id("box.xcss")).unwrap().variables;
+    for (name, kind) in [
+        ("ink", "color"),
+        ("size", "length"),
+        ("accent", "color"),
+        ("weight", "length"),
+    ] {
+        assert_eq!(variables[name].value_type, ValueType::named(kind), "{name}");
+    }
+}
+
+#[test]
 fn contextual_grammar_handles_functions_shorthands_math_and_important() {
     let mut host = AnalysisHost::new();
     host.set_file(id("box.xcss"), 1, ".box { border: 1px solid --color; transition: width --duration linear; transform: translateX(--distance); width: --width * 2; height: calc(--height * 2); margin-left: --offset !important; }").unwrap();

@@ -753,15 +753,21 @@ impl ParseResult {
                 })
             {
                 *cursor += 2;
-                let arguments = self.components(tokens, cursor, depth + 1);
+                let mut arguments = self.components(tokens, cursor, depth + 1);
+                let name = decode_identifier(text);
+                // In param(--name type(...): value), --name declares the CSS
+                // link parameter. Only the value can read an XCSS variable.
+                if name.eq_ignore_ascii_case("param")
+                    && let Some(first) = arguments.first_mut()
+                    && matches!(first.kind, ValueKind::CustomProperty(_))
+                {
+                    first.kind = ValueKind::Literal;
+                }
                 if let Some(close) = tokens.get(*cursor) {
                     end = close.range.end;
                     *cursor += 1;
                 }
-                ValueKind::Function {
-                    name: decode_identifier(text),
-                    arguments,
-                }
+                ValueKind::Function { name, arguments }
             } else if token.kind == TokenKind::Word
                 && tokens
                     .get(*cursor + 1)

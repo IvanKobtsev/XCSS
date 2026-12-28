@@ -29,6 +29,10 @@ importers:
       css-tree:
         specifier: 3.2.1
         version: 3.2.1
+    devDependencies:
+      '@webref/css':
+        specifier: 8.8.4
+        version: 8.8.4(css-tree@3.2.1)
     optionalDependencies:
       '@cross-css/native-darwin-arm64':
         specifier: 0.22.0
@@ -364,6 +368,11 @@ packages:
 
   '@vitest/utils@4.1.12':
     resolution: {integrity: sha512-Q3awXrwOfEV+qc3WmO5ONyE0yO7Q1gQ9/oyHxGLZ/pl7N3NO/ZztqQwKLuwMkV+CA1JYSIeO3gkHnRDIo4AVaA==}
+
+  '@webref/css@8.8.4':
+    resolution: {integrity: sha512-LPQjIPnD+ThecXKrFfebxj3nwRyCGo1u/ktvqrXu3UzBnyrYG8+dhdvp2cx43XE/K+n5rkC7zHbpWDm49GQZjw==}
+    peerDependencies:
+      css-tree: ^3.2.1
 
   assertion-error@2.0.1:
     resolution: {integrity: sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA==}
@@ -911,6 +920,10 @@ snapshots:
       '@vitest/pretty-format': 4.1.12
       convert-source-map: 2.0.0
       tinyrainbow: 3.2.0
+
+  '@webref/css@8.8.4(css-tree@3.2.1)':
+    dependencies:
+      css-tree: 3.2.1
 
   assertion-error@2.0.1: {}
 

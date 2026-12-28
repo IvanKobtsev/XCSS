@@ -4,7 +4,8 @@ exports.representatives = exports.defaultCssValidation = void 0;
 exports.advance = advance;
 exports.project = project;
 exports.validateCss = validateCss;
-const { lexer, parse, walk } = require("css-tree");
+const { extension, namesOnly } = require("./css-grammar.json");
+const { lexer, parse, walk } = require("css-tree").fork(extension);
 exports.defaultCssValidation = { checkCssProperties: true, checkCssValues: true };
 exports.representatives = Object.freeze({
     number: '1', integer: '1', length: '1px', 'length-percentage': '1px', percentage: '1%',
@@ -41,7 +42,7 @@ function validateCss(input, options = exports.defaultCssValidation, log = () => 
             if (property.startsWith('--'))
                 continue;
             if (lexer.checkPropertyName(property)) {
-                if (options.checkCssProperties)
+                if (options.checkCssProperties && !namesOnly.includes(property.toLowerCase()))
                     diagnostics.push(warning('XC-500', `Unknown CSS property “${property}”.`, declaration.propertyRange));
                 continue;
             }
@@ -54,11 +55,13 @@ function validateCss(input, options = exports.defaultCssValidation, log = () => 
             const projection = project(declaration.parts);
             if (!projection)
                 continue;
-            // Parse a declaration to remove terminal !important structurally, then parse
-            // only its value with original projected offsets (including whitespace).
+            // Strip !important structurally and compensate for the synthetic "x:" prefix.
+            // param() permits colons and type(<...>) outside the normal value parser.
+            // Let the lexer tokenize those arguments directly from a Raw node.
+            const raw = property.toLowerCase() === 'link-parameters';
             let parsed;
             try {
-                parsed = parse(`x:${projection.text}`, { context: 'declaration', positions: true });
+                parsed = parse(`x:${projection.text}`, { context: 'declaration', positions: true, offset: -2, parseValue: !raw });
             }
             catch (error) {
                 if (!(error instanceof SyntaxError))
@@ -66,21 +69,26 @@ function validateCss(input, options = exports.defaultCssValidation, log = () => 
                 diagnostics.push(warning('XC-501', `Invalid CSS value for “${property}”.`, declaration.valueRange));
                 continue;
             }
-            if (parsed.value.type !== 'Value' || !parsed.value.loc) {
+            const value = parsed.value;
+            if (value.type !== (raw ? 'Raw' : 'Value') || !value.loc) {
                 diagnostics.push(warning('XC-501', `Invalid CSS value for “${property}”.`, declaration.valueRange));
                 continue;
             }
-            const begin = parsed.value.loc.start.offset - 2;
-            const end = parsed.value.loc.end.offset - 2;
-            const value = parse(projection.text.slice(begin, end), { context: 'value', positions: true, offset: begin });
+            const begin = value.loc.start.offset;
+            const end = value.loc.end.offset;
             let unresolved = false;
             walk(value, node => { if (node.type === 'Function' && node.name.toLowerCase() === 'var')
                 unresolved = true; });
             if (unresolved)
                 continue;
             const match = lexer.matchProperty(property, value);
-            if (!match.error)
+            if (!match.error) {
+                // CSS UI forbids a leading underscore in a quoted navigation target.
+                if (/^nav-(up|down|left|right)$/i.test(property) && value.children.last?.type === 'String' &&
+                    value.children.last.value.startsWith('_'))
+                    diagnostics.push(warning('XC-501', `Invalid CSS value for “${property}”.`, declaration.valueRange));
                 continue;
+            }
             if (match.error.name !== 'SyntaxMatchError') {
                 log(`CSS validator could not check property ${property}: ${match.error.name}`);
                 continue;
