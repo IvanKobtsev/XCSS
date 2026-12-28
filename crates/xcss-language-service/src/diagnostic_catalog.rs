@@ -157,6 +157,11 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("syntax.util-selector", "XC-117", "Invalid utility selector"),
     ("syntax.variable", "XC-118", "Invalid variable declaration"),
     (
+        "syntax.variable-negation",
+        "XC-126",
+        "Invalid CSS variable negation",
+    ),
+    (
         "syntax.vars-placement",
         "XC-119",
         "Invalid variable block placement",
