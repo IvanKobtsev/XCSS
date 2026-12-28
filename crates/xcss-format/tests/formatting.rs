@@ -27,6 +27,17 @@ fn css_layout() {
 }
 
 #[test]
+fn parenthesized_transition_value_is_separated_from_colon() {
+    assert_eq!(
+        formatted(
+            ".a{transition:(color, background) 0.3s;}",
+            &FormatOptions::default()
+        ),
+        ".a {\n  transition: (color, background) 0.3s;\n}\n"
+    );
+}
+
+#[test]
 fn trailing_blank_lines_are_removed_from_blocks() {
     for end_of_line in [EndOfLine::Lf, EndOfLine::Crlf] {
         let options = FormatOptions {

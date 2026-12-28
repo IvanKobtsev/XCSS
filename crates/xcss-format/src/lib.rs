@@ -459,7 +459,13 @@ impl Printer<'_> {
             if text == "(" || text == "[" {
                 if let Some(prev) = previous {
                     let gap = self.slice(prev.range.end, token.range.start);
-                    if !gap.is_empty() && self.slice(prev.range.start, prev.range.end) != ":" {
+                    let p = self.slice(prev.range.start, prev.range.end);
+                    let space = if p == ":" {
+                        !selector && !(docs.len() <= 2 && node_call_prefix(tokens, self))
+                    } else {
+                        !gap.is_empty()
+                    };
+                    if space {
                         docs.push(Doc::Text(" ".into()));
                     }
                 }
