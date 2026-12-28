@@ -340,11 +340,41 @@ impl<'a> Model<'a> {
             .collect()
     }
 }
+fn compare_token_names(left: &str, right: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (mut a, mut b) = (left.as_bytes(), right.as_bytes());
+    while let (Some(x), Some(y)) = (a.first(), b.first()) {
+        if x.is_ascii_digit() && y.is_ascii_digit() {
+            let a_end = a.iter().take_while(|c| c.is_ascii_digit()).count();
+            let b_end = b.iter().take_while(|c| c.is_ascii_digit()).count();
+            let a_start = a[..a_end].iter().take_while(|&&c| c == b'0').count();
+            let b_start = b[..b_end].iter().take_while(|&&c| c == b'0').count();
+            let (n, m) = (&a[a_start..a_end], &b[b_start..b_end]);
+            // Compare digit runs without parsing integers, so arbitrarily long names work.
+            let order = n.len().cmp(&m.len()).then_with(|| n.cmp(m));
+            if order != Ordering::Equal {
+                return order;
+            }
+            (a, b) = (&a[a_end..], &b[b_end..]);
+        } else {
+            let order = x.cmp(y);
+            if order != Ordering::Equal {
+                return order;
+            }
+            (a, b) = (&a[1..], &b[1..]);
+        }
+    }
+    // Preserve a deterministic order for otherwise equivalent zero-padded names.
+    a.len().cmp(&b.len()).then_with(|| left.cmp(right))
+}
+
 fn block(selector: &str, values: &BTreeMap<String, String>) -> String {
+    let mut entries: Vec<_> = values.iter().collect();
+    entries.sort_unstable_by(|(a, _), (b, _)| compare_token_names(a, b));
     format!(
         "{selector} {{\n{}}}\n",
-        values
-            .iter()
+        entries
+            .into_iter()
             .map(|(k, v)| format!("  --{k}: {v};\n"))
             .collect::<String>()
     )
@@ -855,6 +885,34 @@ mod tests {
     fn config() -> Config {
         serde_json::from_value(serde_json::json!({"output":"generated","screens":{"tablet":{"media":"(width < 1000px)","modes":{"Tokens":"Small"}}},"themes":{"compact":{"modes":{"Tokens":"Small"}}},"units":{"prefix":{"Spacing/":"px"}}})).unwrap()
     }
+    #[test]
+    fn token_blocks_order_numeric_names_naturally() {
+        let values = [
+            "Spacing-10",
+            "Spacing-2",
+            "Spacing-02",
+            "Spacing-0",
+            "Spacing-999999999999999999999999999999",
+            "Typography-1",
+        ]
+        .into_iter()
+        .map(|name| (name.to_string(), "0px".to_string()))
+        .collect();
+        assert_eq!(
+            block(":root", &values),
+            concat!(
+                ":root {\n",
+                "  --Spacing-0: 0px;\n",
+                "  --Spacing-02: 0px;\n",
+                "  --Spacing-2: 0px;\n",
+                "  --Spacing-10: 0px;\n",
+                "  --Spacing-999999999999999999999999999999: 0px;\n",
+                "  --Typography-1: 0px;\n",
+                "}\n",
+            )
+        );
+    }
+
     #[test]
     fn filename_defaults_and_partial_overrides() {
         for extra in [serde_json::json!({}), serde_json::json!({"fileNames":{}})] {
